@@ -11,7 +11,11 @@ export const generateWhatsAppBillMessage = (bill, stallInfo) => {
   const dateStr = new Date(bill.dateTime).toLocaleDateString('en-IN');
   const timeStr = new Date(bill.dateTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
-  let text = `🧾 *KRL CONSOLIDATES - MADIPAKKAM ( MKMS Onam Celebrations  02/10/2026)*\n`;
+  const eventHeading = stallInfo?.eventTitle || 'Nanma Onanilavu - 2026';
+  const venueHeading = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet (15-11-2026)';
+
+  let text = `🧾 *KRL CONSOLIDATES - ${eventHeading.toUpperCase()}*\n`;
+  text += `📍 *${venueHeading}*\n`;
   text += `*Stall Sales Receipt*\n`;
   text += `------------------------------------\n`;
   text += `*Bill No:* ${bill.billNo}\n`;

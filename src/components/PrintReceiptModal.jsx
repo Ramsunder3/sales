@@ -23,36 +23,38 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
+      <div className="bg-slate-900 border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
         {/* Modal Header */}
-        <div className="px-6 py-4 bg-slate-800/80 border-b border-slate-700 flex items-center justify-between">
-          <h3 className="text-lg font-bold text-white flex items-center gap-2">
-            <Printer className="w-5 h-5 text-teal-400" />
-            Receipt Preview #{bill.billNo}
+        <div className="px-6 py-4 bg-slate-800/80 border-b border-white/10 flex items-center justify-between">
+          <h3 className="text-base font-extrabold text-white flex items-center gap-2 font-heading">
+            <div className="p-1.5 rounded-lg bg-teal-500/20 text-teal-300 border border-teal-500/30">
+              <Printer className="w-4 h-4" />
+            </div>
+            <span>Receipt Preview #{bill.billNo}</span>
           </h3>
           <button 
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-700 transition"
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-700/60 transition"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Printable Thermal Container */}
-        <div className="p-6 overflow-y-auto flex-1 flex justify-center bg-slate-950">
+        <div className="p-6 overflow-y-auto flex-1 flex justify-center bg-slate-950/90">
           <div 
             id="printable-receipt" 
-            className="bg-white text-black p-5 rounded-md shadow-lg w-[280px] font-mono text-xs leading-tight border border-slate-200"
+            className="bg-white text-black p-5 rounded-lg shadow-2xl w-[280px] font-mono text-xs leading-tight border border-slate-300 relative"
           >
-            <div className="text-center font-bold text-xs tracking-wide uppercase">
-              KRL CONSLOIDATES - MADIPAKKAM
+            <div className="text-center font-black text-xs tracking-wide uppercase">
+              KRL CONSOLIDATES
             </div>
-            <div className="text-center font-semibold text-[11px] text-slate-700">
-              (Tamil Nadu Nair Service Society)
+            <div className="text-center font-bold text-[11px] text-slate-800 uppercase">
+              NANMA ONANILAVU - 2026
             </div>
             <div className="text-center text-[10px] text-slate-600 mb-2">
-              FOOD STALL SALES RECEIPT
+              Vyapari Bhavan, Muvarasanpet • 15-11-2026
             </div>
             <div className="border-b border-dashed border-slate-400 my-2" />
 
@@ -123,36 +125,36 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-800/80 border-t border-slate-700 space-y-2">
+        <div className="px-6 py-4 bg-slate-800/90 border-t border-white/10 space-y-2.5">
           <button
             onClick={handleSharePDF}
-            className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl flex items-center justify-center gap-2 shadow-lg transition border border-emerald-400/30 text-xs"
+            className="w-full py-3 px-4 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-white font-extrabold rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition border border-emerald-300/30 text-xs active:scale-[0.98]"
           >
-            <Share2 className="w-4 h-4 text-emerald-200" />
-            Share Receipt to Customer
+            <Share2 className="w-4 h-4 text-emerald-100" />
+            <span>Share PDF Receipt to Customer</span>
           </button>
           
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-2">
             <button
               onClick={handleWhatsApp}
-              className="py-2.5 px-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 font-semibold text-[11px] rounded-xl flex items-center justify-center gap-1 border border-slate-700 transition"
+              className="py-2.5 px-2 bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 border border-slate-700 transition active:scale-95"
             >
               <MessageSquare className="w-3.5 h-3.5" />
-              WhatsApp
+              <span>WhatsApp</span>
             </button>
             <button
               onClick={handlePrint}
-              className="py-2.5 px-2 bg-teal-600 hover:bg-teal-500 text-white font-semibold text-[11px] rounded-xl flex items-center justify-center gap-1 shadow transition"
+              className="py-2.5 px-2 bg-teal-600 hover:bg-teal-500 text-white font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-teal-900/30 transition active:scale-95"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print
+              <span>Print</span>
             </button>
             <button
               onClick={handleDownloadPDF}
-              className="py-2.5 px-2 bg-slate-700 hover:bg-slate-600 text-white font-semibold text-[11px] rounded-xl flex items-center justify-center gap-1 transition"
+              className="py-2.5 px-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 border border-slate-700 transition active:scale-95"
             >
-              <Download className="w-3.5 h-3.5" />
-              Download
+              <Download className="w-3.5 h-3.5 text-teal-400" />
+              <span>PDF</span>
             </button>
           </div>
         </div>

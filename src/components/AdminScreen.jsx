@@ -363,35 +363,41 @@ export default function AdminScreen({
   // Lock screen modal if not authenticated
   if (!isAuthenticated) {
     return (
-      <div className="max-w-md mx-auto my-12 glass-panel p-8 shadow-2xl border-slate-700 text-center animate-fadeIn">
-        <div className="w-16 h-16 bg-teal-500/20 text-teal-400 rounded-2xl flex items-center justify-center mx-auto mb-4 border border-teal-500/30">
-          <Lock className="w-8 h-8" />
+      <div className="max-w-md mx-auto my-12 glass-panel p-8 shadow-2xl border-white/10 text-center animate-fadeIn relative overflow-hidden">
+        {/* Ambient glow behind card */}
+        <div className="pointer-events-none absolute -top-16 -left-16 w-36 h-36 bg-teal-500/20 rounded-full blur-2xl" />
+        <div className="pointer-events-none absolute -bottom-16 -right-16 w-36 h-36 bg-emerald-500/20 rounded-full blur-2xl" />
+
+        <div className="relative w-18 h-18 bg-gradient-to-br from-teal-500/20 to-emerald-500/20 text-teal-300 rounded-3xl flex items-center justify-center mx-auto mb-4 border border-teal-500/40 shadow-inner">
+          <Lock className="w-8 h-8 drop-shadow" />
         </div>
-        <h2 className="text-xl font-bold text-white mb-1">Admin Security Gate</h2>
-        <p className="text-xs text-slate-400 mb-6">
-          Enter PIN to access stock editing, yesterday's sales setup, and system exports.
+        <h2 className="text-2xl font-black text-white mb-1 font-heading">Admin Security Gate</h2>
+        <p className="text-xs text-slate-400 mb-6 max-w-xs mx-auto">
+          Enter PIN to manage inventory stock, configure yesterday's adjustments, and export data.
         </p>
 
         <form onSubmit={handlePinSubmit} className="space-y-4">
-          <div>
+          <div className="relative">
             <input
               type="password"
               placeholder="Enter PIN (Default: 1234)"
               value={pinInput}
               onChange={(e) => setPinInput(e.target.value)}
-              className="w-full text-center tracking-widest text-2xl py-3 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+              className="w-full text-center tracking-[0.35em] text-2xl py-3.5 bg-slate-950/80 border border-slate-700/80 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 font-mono transition shadow-inner"
               maxLength={8}
               autoFocus
             />
           </div>
 
           {pinError && (
-            <div className="text-xs text-rose-400 font-semibold">{pinError}</div>
+            <div className="text-xs text-rose-400 font-bold bg-rose-950/40 border border-rose-800/60 py-2 rounded-xl">
+              {pinError}
+            </div>
           )}
 
           <button
             type="submit"
-            className="w-full py-3 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl transition shadow-lg shadow-teal-950"
+            className="w-full py-3.5 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white font-extrabold text-sm rounded-xl transition-all shadow-lg shadow-teal-500/25 active:scale-95 border border-teal-300/30"
           >
             Unlock Admin Panel
           </button>

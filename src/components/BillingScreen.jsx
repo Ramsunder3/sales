@@ -391,22 +391,22 @@ export default function BillingScreen({
         )}
 
         {/* Search Bar & Stats */}
-        <div className="glass-panel p-4 space-y-3">
+        <div className="glass-panel p-4 space-y-3 border-white/10 shadow-xl">
           <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+            <div className="relative flex-1 group">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-teal-400 transition-colors" />
               <input
                 type="text"
                 placeholder="Search product by name, brand, weight (e.g. puttu, 500gm)..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-11 pr-10 py-3 bg-slate-900/90 border border-slate-700 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500 text-base"
+                className="w-full pl-11 pr-10 py-3 bg-slate-900/90 border border-slate-700/80 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-500/20 text-sm sm:text-base transition-all shadow-inner"
                 autoFocus
               />
               {searchQuery && (
                 <button 
                   onClick={() => setSearchQuery('')}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 rounded-md hover:bg-slate-800 transition"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -416,7 +416,7 @@ export default function BillingScreen({
             {/* Quick Add Product Button */}
             <button
               onClick={() => handleOpenAddModal(searchQuery)}
-              className="px-4 py-3 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center gap-1.5 shadow-lg shadow-teal-950 transition shrink-0 border border-teal-400/30"
+              className="px-4 py-3 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white font-bold text-xs sm:text-sm rounded-xl flex items-center gap-1.5 shadow-lg shadow-teal-500/20 hover:shadow-teal-500/30 transition-all shrink-0 border border-teal-300/30 active:scale-95"
               title="Add a new custom product to catalog"
             >
               <Plus className="w-4 h-4" />
@@ -425,18 +425,18 @@ export default function BillingScreen({
           </div>
 
           {/* Category Filter Pills & Live Tracker Link */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/60">
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none flex-1">
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none flex-1">
               {CATEGORIES.map(cat => {
                 const isActive = selectedCategory === cat;
                 return (
                   <button
                     key={cat}
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-all ${
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all duration-200 ${
                       isActive 
-                        ? 'bg-teal-600 text-white shadow-md shadow-teal-900/40 border border-teal-400/30' 
-                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/50'
+                        ? 'bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow-md shadow-teal-500/30 border border-teal-300/40 scale-105' 
+                        : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700 hover:text-white border border-slate-700/60'
                     }`}
                   >
                     {cat}
@@ -448,10 +448,10 @@ export default function BillingScreen({
             {onNavigateToItemSales && (
               <button
                 onClick={onNavigateToItemSales}
-                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 hover:text-amber-200 border border-slate-700 rounded-lg text-xs font-bold whitespace-nowrap transition flex items-center gap-1 shrink-0"
+                className="px-3 py-1.5 bg-gradient-to-r from-amber-500/10 to-amber-600/20 hover:from-amber-500/20 hover:to-amber-600/30 text-amber-300 hover:text-amber-200 border border-amber-500/40 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 shrink-0 shadow-sm"
                 title="Open Live Item Sales Tracker"
               >
-                <Flame className="w-3.5 h-3.5 text-amber-400" />
+                <Flame className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
                 <span className="hidden sm:inline">Items Sold</span>
               </button>
             )}
@@ -461,7 +461,7 @@ export default function BillingScreen({
         {/* Product Catalog Cards Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[620px] overflow-y-auto pr-1">
           {filteredProducts.length === 0 ? (
-            <div className="col-span-full glass-panel p-8 text-center text-slate-400 space-y-3">
+            <div className="col-span-full glass-panel p-8 text-center text-slate-400 space-y-3 border-dashed border-slate-700">
               <Search className="w-10 h-10 mx-auto opacity-40 text-slate-500" />
               <div>
                 <p className="text-base font-bold text-white">No products found matching "{searchQuery}"</p>
@@ -469,7 +469,7 @@ export default function BillingScreen({
               </div>
               <button
                 onClick={() => handleOpenAddModal(searchQuery)}
-                className="px-4 py-2 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl inline-flex items-center gap-1.5 shadow transition"
+                className="px-4 py-2 bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white font-bold text-xs rounded-xl inline-flex items-center gap-1.5 shadow-lg shadow-teal-500/20 transition active:scale-95"
               >
                 <Plus className="w-4 h-4" />
                 <span>Add "{searchQuery || 'New Product'}" to Catalog</span>
@@ -486,34 +486,36 @@ export default function BillingScreen({
                 <div 
                   key={product.id}
                   onClick={() => !isOutOfStock && handleAddToCart(product)}
-                  className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between relative group ${
+                  className={`p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between relative group ${
                     isOutOfStock 
-                      ? 'bg-slate-900/50 border-slate-800 opacity-60' 
+                      ? 'bg-slate-900/40 border-slate-800/80 opacity-60' 
+                      : cartItem
+                      ? 'bg-gradient-to-br from-teal-950/40 to-slate-900/90 border-teal-500/80 shadow-lg shadow-teal-950/40 ring-1 ring-teal-500/40 scale-[1.01]'
                       : isLowStock 
-                      ? 'bg-slate-800/80 border-amber-500/30 hover:border-amber-500 hover:bg-slate-800' 
-                      : 'bg-slate-800/90 border-slate-700/80 hover:border-teal-500/80 hover:bg-slate-800'
+                      ? 'bg-slate-900/80 border-amber-500/30 hover:border-amber-400 hover:shadow-lg hover:shadow-amber-950/30 hover:-translate-y-0.5' 
+                      : 'bg-slate-900/80 border-white/5 hover:border-teal-500/60 hover:shadow-xl hover:shadow-teal-950/30 hover:-translate-y-0.5'
                   }`}
                 >
                   <div>
                     {/* Top line: Sr No, Brand Badge, and Live Sold Pill */}
-                    <div className="flex items-center justify-between mb-1.5 gap-2">
+                    <div className="flex items-center justify-between mb-2 gap-2">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-mono text-slate-400 bg-slate-900/60 px-2 py-0.5 rounded border border-slate-700/50">
+                        <span className="text-[10px] font-mono font-bold text-slate-400 bg-slate-950/80 px-2 py-0.5 rounded-md border border-slate-800">
                           #{product.srNo}
                         </span>
-                        <span className="text-[11px] font-semibold text-teal-300 bg-teal-950/60 border border-teal-800/50 px-2 py-0.5 rounded">
+                        <span className="text-[11px] font-bold text-teal-300 bg-teal-950/70 border border-teal-700/50 px-2 py-0.5 rounded-md">
                           {product.brand}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-1.5">
                         {soldQty > 0 ? (
-                          <span className="text-[10px] font-bold text-amber-300 bg-amber-950/80 border border-amber-700/80 px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0">
+                          <span className="text-[10px] font-bold text-amber-300 bg-amber-950/80 border border-amber-600/60 px-2 py-0.5 rounded-md flex items-center gap-1 shrink-0 shadow-sm">
                             <Flame className="w-3 h-3 text-amber-400" />
                             <span>{soldQty} sold</span>
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-500 bg-slate-900/80 border border-slate-800 px-1.5 py-0.5 rounded shrink-0">
+                          <span className="text-[10px] text-slate-500 bg-slate-950/80 border border-slate-800 px-1.5 py-0.5 rounded-md shrink-0">
                             0 sold
                           </span>
                         )}
@@ -534,36 +536,37 @@ export default function BillingScreen({
                     </div>
 
                     {/* Product Title & Weight */}
-                    <h4 className="font-bold text-slate-100 text-sm leading-snug line-clamp-2">
+                    <h4 className="font-bold text-slate-100 text-sm leading-snug line-clamp-2 group-hover:text-teal-200 transition-colors">
                       {product.name}
                     </h4>
-                    <div className="text-xs font-semibold text-slate-400 mt-0.5">
-                      {product.weight}
+                    <div className="text-xs font-semibold text-slate-400 mt-1 flex items-center gap-1">
+                      <Tag className="w-3 h-3 text-slate-500" />
+                      <span>{product.weight}</span>
                     </div>
                   </div>
 
                   {/* Bottom info: Price, Stock & Add button */}
-                  <div className="mt-3 pt-2 border-t border-slate-700/60 flex items-center justify-between">
+                  <div className="mt-3.5 pt-2.5 border-t border-white/5 flex items-center justify-between">
                     <div>
-                      <div className="text-xs text-slate-400">MRP</div>
-                      <div className="text-lg font-extrabold text-emerald-400">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Price</div>
+                      <div className="text-xl font-black text-emerald-400 font-heading tracking-tight">
                         ₹{product.mrp}
                       </div>
                     </div>
 
-                    <div className="text-right">
+                    <div className="text-right flex flex-col items-end gap-1">
                       {/* Stock Pill */}
                       {isOutOfStock ? (
-                        <span className="badge-red block text-[10px] mb-1">OUT OF STOCK</span>
+                        <span className="badge-red block text-[10px]">OUT OF STOCK</span>
                       ) : isLowStock ? (
-                        <span className="badge-amber block text-[10px] mb-1">Stock: {product.currentStock} left</span>
+                        <span className="badge-amber block text-[10px]">Stock: {product.currentStock} left</span>
                       ) : (
-                        <span className="badge-green block text-[10px] mb-1">Stock: {product.currentStock}</span>
+                        <span className="badge-green block text-[10px]">Stock: {product.currentStock}</span>
                       )}
 
                       {/* Add Button / In-cart Counter */}
                       {cartItem ? (
-                        <div className="flex items-center gap-1 bg-teal-600 text-white px-2 py-1 rounded-lg text-xs font-bold shadow">
+                        <div className="flex items-center gap-1 bg-gradient-to-r from-teal-500 to-emerald-600 text-white px-2.5 py-1 rounded-xl text-xs font-bold shadow-md shadow-teal-500/25 border border-teal-300/40 animate-pulse">
                           <span>{cartItem.qty} in bill</span>
                           <Plus className="w-3.5 h-3.5" />
                         </div>
@@ -574,10 +577,10 @@ export default function BillingScreen({
                             e.stopPropagation();
                             handleAddToCart(product);
                           }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 ${
+                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1 shadow-sm ${
                             isOutOfStock 
-                              ? 'bg-slate-800 text-slate-600 cursor-not-allowed border border-slate-700' 
-                              : 'bg-teal-600 hover:bg-teal-500 text-white shadow-md shadow-teal-900/30'
+                              ? 'bg-slate-800 text-slate-600 cursor-not-allowed border border-slate-700/60' 
+                              : 'bg-gradient-to-r from-teal-600 to-teal-500 hover:from-teal-500 hover:to-emerald-500 text-white shadow-teal-950/40 active:scale-95 border border-teal-400/30'
                           }`}
                         >
                           <Plus className="w-3.5 h-3.5" />
@@ -595,18 +598,22 @@ export default function BillingScreen({
 
       {/* RIGHT COLUMN: Live Billing Counter & Cart (5 cols on Desktop) */}
       <div className="lg:col-span-5 space-y-4">
-        <div className="glass-panel p-5 border-teal-500/30 shadow-2xl flex flex-col min-h-[600px] justify-between">
+        <div className="glass-panel p-5 border-teal-500/40 shadow-2xl flex flex-col min-h-[600px] justify-between relative overflow-hidden">
+          {/* Subtle top ambient glow */}
+          <div className="pointer-events-none absolute -top-12 -right-12 w-44 h-44 bg-teal-500/10 rounded-full blur-2xl" />
+
           <div>
             {/* Header: Bill # and Live Clock */}
-            <div className="flex items-center justify-between pb-3 border-b border-slate-700">
-              <div className="flex items-center gap-2">
-                <div className="p-2 bg-teal-500/20 text-teal-400 rounded-lg">
+            <div className="flex items-center justify-between pb-3.5 border-b border-white/10">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2.5 bg-gradient-to-br from-teal-500/20 to-emerald-500/20 text-teal-300 rounded-xl border border-teal-500/30 shadow-inner">
                   <ShoppingCart className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="font-bold text-white text-base">Current Bill</h3>
-                  <div className="text-xs text-teal-400 font-mono font-semibold">
-                    {currentBillNo}
+                  <h3 className="font-extrabold text-white text-base font-heading">Current Bill</h3>
+                  <div className="text-xs text-teal-400 font-mono font-bold flex items-center gap-1.5 mt-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse"></span>
+                    <span>{currentBillNo}</span>
                   </div>
                 </div>
               </div>
@@ -614,10 +621,10 @@ export default function BillingScreen({
               {cart.length > 0 && (
                 <button
                   onClick={handleClearCart}
-                  className="text-xs text-rose-400 hover:text-rose-300 flex items-center gap-1 px-2 py-1 bg-rose-950/40 border border-rose-900/60 rounded-lg transition"
+                  className="text-xs text-rose-400 hover:text-rose-300 flex items-center gap-1 px-2.5 py-1.5 bg-rose-950/40 hover:bg-rose-950/70 border border-rose-800/50 rounded-xl transition shadow-sm active:scale-95"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Clear
+                  <span>Clear Cart</span>
                 </button>
               )}
             </div>
@@ -626,18 +633,20 @@ export default function BillingScreen({
             <div className="my-3 space-y-2 max-h-[220px] overflow-y-auto pr-1">
               {cart.length === 0 ? (
                 <div className="py-12 text-center text-slate-500">
-                  <ShoppingCart className="w-12 h-12 mx-auto mb-2 opacity-30 text-slate-400" />
-                  <p className="text-sm font-semibold text-slate-400">Cart is currently empty</p>
-                  <p className="text-xs text-slate-500 mt-1">Tap products on the left to add items to bill</p>
+                  <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-600">
+                    <ShoppingCart className="w-8 h-8 opacity-40 text-slate-400" />
+                  </div>
+                  <p className="text-sm font-bold text-slate-300">Cart is empty</p>
+                  <p className="text-xs text-slate-500 mt-1">Click on any product on the left to add it</p>
                 </div>
               ) : (
                 cart.map(item => (
                   <div 
                     key={item.id}
-                    className="p-2.5 bg-slate-900/80 border border-slate-800 rounded-xl flex items-center justify-between gap-2"
+                    className="p-2.5 bg-slate-900/90 border border-white/5 rounded-xl flex items-center justify-between gap-2.5 hover:border-teal-500/30 transition shadow-sm"
                   >
                     <div className="flex-1 min-w-0">
-                      <div className="font-semibold text-xs text-slate-200 truncate">
+                      <div className="font-bold text-xs text-slate-100 truncate">
                         {item.name}
                       </div>
                       <div className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
@@ -646,17 +655,17 @@ export default function BillingScreen({
                           type="number"
                           value={item.mrp}
                           onChange={(e) => handleUpdateItemRate(item.id, e.target.value)}
-                          className="w-12 bg-slate-950 text-emerald-400 font-bold border border-slate-700 rounded px-1 text-center text-xs focus:outline-none focus:border-teal-500"
+                          className="w-12 bg-slate-950 text-emerald-400 font-bold border border-slate-700/80 rounded px-1 text-center text-xs focus:outline-none focus:border-teal-400"
                           title="Click to edit item rate"
                         />
                       </div>
                     </div>
 
                     {/* Qty controller */}
-                    <div className="flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-lg p-1">
+                    <div className="flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded-lg p-0.5">
                       <button
                         onClick={() => handleUpdateQty(item.id, -1)}
-                        className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-700 transition"
+                        className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition active:scale-95"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
@@ -667,12 +676,12 @@ export default function BillingScreen({
                         max={item.availableStock}
                         value={item.qty}
                         onChange={(e) => handleSetExactQty(item.id, e.target.value)}
-                        className="w-8 text-center bg-transparent text-white font-bold text-xs focus:outline-none"
+                        className="w-7 text-center bg-transparent text-white font-extrabold text-xs focus:outline-none"
                       />
 
                       <button
                         onClick={() => handleUpdateQty(item.id, 1)}
-                        className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-700 transition"
+                        className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800 transition active:scale-95"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -680,14 +689,14 @@ export default function BillingScreen({
 
                     {/* Line Total */}
                     <div className="text-right min-w-[55px]">
-                      <div className="text-xs font-bold text-emerald-400">
+                      <div className="text-xs font-black text-emerald-400 font-heading">
                         ₹{item.mrp * item.qty}
                       </div>
                     </div>
 
                     <button
                       onClick={() => handleRemoveItem(item.id)}
-                      className="text-slate-500 hover:text-rose-400 p-1 transition"
+                      className="text-slate-500 hover:text-rose-400 p-1 transition rounded hover:bg-rose-950/30"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -698,7 +707,7 @@ export default function BillingScreen({
 
             {/* Customer Details & Payment Options */}
             {cart.length > 0 && (
-              <div className="space-y-3 pt-3 border-t border-slate-700/80">
+              <div className="space-y-3 pt-3 border-t border-white/10">
                 {/* Optional Customer Inputs */}
                 <div className="grid grid-cols-2 gap-2">
                   <input
@@ -706,27 +715,27 @@ export default function BillingScreen({
                     placeholder="Cust. Name (Optional)"
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
+                    className="w-full px-3 py-2 bg-slate-900/90 border border-slate-700/80 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-400 transition"
                   />
                   <input
                     type="tel"
                     placeholder="Phone (Optional)"
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
+                    className="w-full px-3 py-2 bg-slate-900/90 border border-slate-700/80 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-400 transition"
                   />
                 </div>
 
                 {/* Payment Mode Selection */}
                 <div>
-                  <label className="text-[11px] font-semibold text-slate-300 block mb-1">
+                  <label className="text-[11px] font-bold text-slate-300 block mb-1.5 uppercase tracking-wider">
                     Select Payment Mode:
                   </label>
                   <div className="grid grid-cols-3 gap-2">
                     {[
-                      { id: 'Cash', label: 'Cash', sub: 'Discounted', icon: Banknote },
-                      { id: 'UPI', label: 'GPay / UPI', sub: 'Exact Amt', icon: QrCode },
-                      { id: 'Card', label: 'Card', sub: 'Exact Amt', icon: CreditCard }
+                      { id: 'Cash', label: 'Cash', sub: 'Exact Price', icon: Banknote },
+                      { id: 'UPI', label: 'GPay / UPI', sub: 'Instant QR', icon: QrCode },
+                      { id: 'Card', label: 'Card', sub: 'POS Swipe', icon: CreditCard }
                     ].map(mode => {
                       const IconComponent = mode.icon;
                       const isSelected = paymentMode === mode.id;
@@ -735,13 +744,13 @@ export default function BillingScreen({
                           key={mode.id}
                           type="button"
                           onClick={() => setPaymentMode(mode.id)}
-                          className={`py-2 px-1.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center transition ${
+                          className={`py-2 px-1.5 rounded-xl text-xs font-bold flex flex-col items-center justify-center transition-all duration-200 ${
                             isSelected 
-                              ? 'bg-teal-600 text-white shadow-lg border border-teal-400' 
-                              : 'bg-slate-900 text-slate-400 border border-slate-700 hover:bg-slate-800'
+                              ? 'bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow-lg shadow-teal-500/25 border border-teal-300/40 scale-[1.02]' 
+                              : 'bg-slate-900/90 text-slate-400 border border-slate-700/80 hover:bg-slate-800 hover:text-white'
                           }`}
                         >
-                          <div className="flex items-center gap-1">
+                          <div className="flex items-center gap-1.5">
                             <IconComponent className="w-3.5 h-3.5" />
                             <span>{mode.label}</span>
                           </div>
@@ -756,26 +765,29 @@ export default function BillingScreen({
 
                 {/* Quick Cash Calculator (if Payment Mode is Cash) */}
                 {paymentMode === 'Cash' && (
-                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-400">Cash Received:</span>
-                      <input
-                        type="number"
-                        placeholder="e.g. 500"
-                        value={cashGiven}
-                        onChange={(e) => setCashGiven(e.target.value)}
-                        className="w-24 text-right px-2 py-1 bg-slate-950 border border-slate-700 rounded text-xs font-bold text-white focus:outline-none focus:border-teal-500"
-                      />
+                      <span className="text-xs font-bold text-slate-300">Cash Received:</span>
+                      <div className="relative">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs font-bold">₹</span>
+                        <input
+                          type="number"
+                          placeholder="e.g. 500"
+                          value={cashGiven}
+                          onChange={(e) => setCashGiven(e.target.value)}
+                          className="w-28 text-right pl-6 pr-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs font-extrabold text-white focus:outline-none focus:border-teal-400"
+                        />
+                      </div>
                     </div>
 
                     {/* Quick preset buttons */}
-                    <div className="flex gap-1 justify-end">
+                    <div className="flex gap-1.5 justify-end flex-wrap">
                       {[grandTotal, 100, 200, 500, 1000].map(val => (
                         <button
                           key={val}
                           type="button"
                           onClick={() => setCashGiven(val.toString())}
-                          className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-300 rounded border border-slate-700"
+                          className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-[10px] font-bold text-slate-200 rounded-lg border border-slate-700/80 active:scale-95 transition"
                         >
                           ₹{val}
                         </button>
@@ -783,9 +795,9 @@ export default function BillingScreen({
                     </div>
 
                     {parseFloat(cashGiven) > 0 && (
-                      <div className="flex justify-between items-center text-xs pt-1 border-t border-slate-800">
-                        <span className="text-slate-400">Change to Return:</span>
-                        <span className={`font-extrabold ${changeToReturn > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
+                      <div className="flex justify-between items-center text-xs pt-1.5 border-t border-slate-800">
+                        <span className="text-slate-400 font-medium">Change to Return:</span>
+                        <span className={`font-black text-sm font-heading ${changeToReturn > 0 ? 'text-amber-400' : 'text-slate-400'}`}>
                           ₹{changeToReturn}
                         </span>
                       </div>
@@ -794,7 +806,7 @@ export default function BillingScreen({
                 )}
 
                 {/* Subtotal & Payment Summary */}
-                <div className="space-y-1.5 pt-2 border-t border-slate-800 text-xs">
+                <div className="space-y-1.5 pt-2 border-t border-white/5 text-xs">
                   <div className="flex justify-between text-slate-400">
                     <span>Subtotal:</span>
                     <span className="font-semibold text-slate-200">₹{subtotal}</span>
@@ -813,10 +825,10 @@ export default function BillingScreen({
                   </div>
 
                   {/* Manual Bill Price Override Option */}
-                  <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/80">
-                    <div className="flex items-center gap-1 text-amber-300 font-semibold">
+                  <div className="flex items-center justify-between text-xs pt-1.5 border-t border-white/5">
+                    <div className="flex items-center gap-1.5 text-amber-300 font-semibold">
                       <Edit3 className="w-3.5 h-3.5" />
-                      <span>Manual Custom Bill Total (₹):</span>
+                      <span>Custom Total (₹):</span>
                     </div>
                     <input
                       type="number"
@@ -824,13 +836,13 @@ export default function BillingScreen({
                       placeholder="e.g. 250"
                       value={customGrandTotal}
                       onChange={(e) => setCustomGrandTotal(e.target.value)}
-                      className="w-24 text-right px-2 py-1 bg-amber-950/50 border border-amber-500/50 rounded-lg text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-400 placeholder-slate-500"
+                      className="w-24 text-right px-2.5 py-1 bg-amber-950/40 border border-amber-500/50 rounded-lg text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-400 placeholder-slate-500"
                       title="Override exact final bill price"
                     />
                   </div>
 
                   {!isCustomOverride && (
-                    <div className="flex items-center justify-between text-xs pt-0.5">
+                    <div className="flex items-center justify-between text-xs pt-1">
                       <span className="text-slate-400 font-medium">Extra Discount (₹):</span>
                       <input
                         type="number"
@@ -838,7 +850,7 @@ export default function BillingScreen({
                         placeholder="0"
                         value={discount}
                         onChange={(e) => setDiscount(e.target.value)}
-                        className="w-20 text-right px-2 py-1 bg-slate-900 border border-slate-700 rounded text-xs text-amber-400 font-bold focus:outline-none focus:border-teal-500"
+                        className="w-20 text-right px-2 py-1 bg-slate-900 border border-slate-700 rounded-lg text-xs text-amber-400 font-bold focus:outline-none focus:border-teal-400"
                       />
                     </div>
                   )}
@@ -849,13 +861,13 @@ export default function BillingScreen({
 
           {/* Grand Total & Checkout Actions */}
           {cart.length > 0 && (
-            <div className="pt-4 border-t border-slate-700/80 space-y-3">
-              <div className="flex items-baseline justify-between">
+            <div className="pt-4 border-t border-white/10 space-y-3">
+              <div className="p-3.5 bg-gradient-to-r from-emerald-950/50 to-slate-900/80 border border-emerald-500/30 rounded-2xl flex items-baseline justify-between shadow-inner">
                 <div>
-                  <div className="text-xs font-semibold text-slate-400">Grand Total</div>
-                  <div className="text-xs text-slate-500">{cart.reduce((sum, i) => sum + i.qty, 0)} items</div>
+                  <div className="text-xs font-bold text-slate-300 uppercase tracking-wider">Grand Total</div>
+                  <div className="text-[11px] text-emerald-400 font-medium">{cart.reduce((sum, i) => sum + i.qty, 0)} items in bill</div>
                 </div>
-                <div className="text-2xl font-extrabold text-emerald-400 font-heading">
+                <div className="text-3xl font-black text-emerald-400 font-heading tracking-tight drop-shadow-sm">
                   ₹{grandTotal}
                 </div>
               </div>
@@ -864,16 +876,16 @@ export default function BillingScreen({
               <div className="space-y-2">
                 <button
                   onClick={() => processSale('share_pdf')}
-                  className="w-full py-3 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-950/50 flex items-center justify-center gap-2 transition border border-emerald-400/30"
+                  className="w-full py-3.5 px-4 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-white font-extrabold text-sm rounded-xl shadow-lg shadow-emerald-500/30 flex items-center justify-center gap-2 transition-all active:scale-[0.98] border border-emerald-300/40"
                 >
-                  <Share2 className="w-4 h-4 text-emerald-200" />
+                  <Share2 className="w-4 h-4 text-emerald-100" />
                   <span>Share PDF Receipt to Customer {customerPhone ? `(${customerPhone})` : ''}</span>
                 </button>
 
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     onClick={() => processSale('whatsapp')}
-                    className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-emerald-400 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition border border-slate-700"
+                    className="py-2.5 px-3 bg-slate-800/90 hover:bg-slate-700/90 text-emerald-400 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition border border-slate-700 active:scale-95"
                   >
                     <MessageSquare className="w-4 h-4 text-emerald-400" />
                     WhatsApp Text
@@ -881,7 +893,7 @@ export default function BillingScreen({
 
                   <button
                     onClick={() => processSale('download')}
-                    className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition border border-slate-700"
+                    className="py-2.5 px-3 bg-slate-800/90 hover:bg-slate-700/90 text-slate-200 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition border border-slate-700 active:scale-95"
                   >
                     <FileText className="w-4 h-4 text-teal-400" />
                     Download PDF
@@ -890,9 +902,9 @@ export default function BillingScreen({
 
                 <button
                   onClick={() => processSale('print')}
-                  className="w-full py-2.5 px-3 bg-teal-700 hover:bg-teal-600 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition"
+                  className="w-full py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-teal-300 font-bold text-xs rounded-xl flex items-center justify-center gap-1.5 transition border border-teal-500/30 hover:border-teal-500/60 active:scale-95"
                 >
-                  <Printer className="w-4 h-4" />
+                  <Printer className="w-4 h-4 text-teal-400" />
                   Print Thermal Receipt
                 </button>
               </div>

@@ -16,17 +16,17 @@ export const buildBillPDFDoc = (bill, stallInfo) => {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(...primaryColor);
-  doc.text('KRL CONSLOIDATES - MADIPAKKAM', 40, yPos, { align: 'center' });
+  doc.text('KRL CONSOLIDATES', 40, yPos, { align: 'center' });
   yPos += 4.5;
 
   doc.setFontSize(8.5);
   doc.setTextColor(50, 50, 50);
-  doc.text('(Chetpet Stall)', 40, yPos, { align: 'center' });
+  doc.text('Nanma Onanilavu - 2026', 40, yPos, { align: 'center' });
   yPos += 4;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text('STALL SALES RECEIPT', 40, yPos, { align: 'center' });
+  doc.text('Vyapari Bhavan, Muvarasanpet • 15-11-2026', 40, yPos, { align: 'center' });
   yPos += 4;
 
   // Divider line
@@ -136,15 +136,15 @@ export const generateBillPDF = (bill, stallInfo) => {
 export const shareBillPDFToCustomer = async (bill, stallInfo, customPhone) => {
   const doc = buildBillPDFDoc(bill, stallInfo);
   const pdfBlob = doc.output('blob');
-  const fileName = `${bill.billNo}_KRLConsloidates_Receipt.pdf`;
+  const fileName = `${bill.billNo}_KRLConsolidates_Receipt.pdf`;
   const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
   // Use Native Web Share API if supported on mobile devices (allows direct PDF file attachment to WhatsApp app)
   if (isMobileDevice() && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
-        title: `KRL Consloidates Bill ${bill.billNo}`,
-        text: `Here is your receipt for Bill #${bill.billNo} from KRL Consloidates - Madipakkam (MKMS Onam Celebrations  02/10/2026). Total: ₹${bill.grandTotal}`,
+        title: `KRL Consolidates Bill ${bill.billNo}`,
+        text: `Here is your receipt for Bill #${bill.billNo} from KRL Consolidates (Nanma Onanilavu - 2026, Vyapari Bhavan Muvarasanpet - 15-11-2026). Total: ₹${bill.grandTotal}`,
         files: [file]
       });
       return;

@@ -11,9 +11,9 @@ const STORAGE_KEYS = {
 const DEFAULT_PIN = '1234';
 
 const DEFAULT_STALL_INFO = {
-  stallName: 'KRL Consolidates - Madipakkam ( MKMS Onam Celebrations  02/10/2026)',
-  eventTitle: 'KRL Consolidates - Madipakkam ( MKMS Onam Celebrations  02/10/2026)',
-  location: 'Madipakkam , Chennai',
+  stallName: 'KRL Consolidates - Nanma Onanilavu - 2026 (15-11-2026)',
+  eventTitle: 'Nanma Onanilavu - 2026',
+  location: 'Vyapari Bhavan, Muvarasanpet',
   headerNote: 'Food & Gourmet Products Counter'
 };
 
@@ -111,9 +111,14 @@ export const getStallInfo = () => {
     const data = localStorage.getItem(STORAGE_KEYS.STALL_INFO);
     if (!data) return DEFAULT_STALL_INFO;
     const parsed = JSON.parse(data);
-    if (parsed.stallName === 'KRL Consloidates TNNSS Madipakkam Onam Celebrations' || !parsed.stallName?.includes('Madipakkam')) {
+    if (
+      parsed.stallName?.includes('MKMS') || 
+      parsed.eventTitle?.includes('MKMS') || 
+      !parsed.stallName?.includes('Nanma Onanilavu')
+    ) {
       parsed.stallName = DEFAULT_STALL_INFO.stallName;
       parsed.eventTitle = DEFAULT_STALL_INFO.eventTitle;
+      parsed.location = DEFAULT_STALL_INFO.location;
       localStorage.setItem(STORAGE_KEYS.STALL_INFO, JSON.stringify(parsed));
     }
     return parsed;

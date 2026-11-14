@@ -107,7 +107,7 @@ export const exportItemSalesCSV = (analyzedItems, dateRange = 'All Time') => {
 
 export const exportFullBackupJSON = (products, bills, stallInfo) => {
   const backupData = {
-    app: 'KRL Consloidates - Madipakkam (MKMS Onam Celebrations  02/10/2026) Billing App',
+    app: 'KRL Consolidates - Nanma Onanilavu - 2026 (15-11-2026) Billing App',
     version: '1.0',
     exportedAt: new Date().toISOString(),
     products,
