@@ -520,7 +520,7 @@ export default function BillHistoryScreen({
       <div className="glass-panel p-4 space-y-3.5">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-center">
           <div className="lg:col-span-6 relative">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-400" />
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-teal-400 pointer-events-none" />
             <input
               type="text"
               placeholder={

@@ -17,7 +17,8 @@ import {
   Flame,
   ArrowUpDown,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  X
 } from 'lucide-react';
 import { buildDayWiseLedger } from '../db/reportsRepo';
 import { findMatchingProduct } from '../utils/stockMath';
@@ -438,20 +439,21 @@ export default function DashboardScreen({
         <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80">
           <div className="flex items-center gap-2 flex-1 min-w-[220px] max-w-md">
             <div className="relative w-full">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search date or weekday (e.g. Monday, 07 Dec, 2026-12-07)..."
                 value={dailySearch}
                 onChange={(e) => setDailySearch(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-slate-950 border border-slate-700/80 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
+                className="w-full pl-9 pr-8 py-1.5 bg-slate-950 border border-slate-700/80 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
               />
               {dailySearch && (
                 <button
                   onClick={() => setDailySearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5"
+                  title="Clear search"
                 >
-                  ×
+                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -902,7 +904,7 @@ export default function DashboardScreen({
             </div>
 
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search live stock..."

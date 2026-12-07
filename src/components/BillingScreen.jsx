@@ -514,7 +514,7 @@ export default function BillingScreen({
         <div className="glass-panel p-4 space-y-3 border-white/10 shadow-xl">
           <div className="flex items-center gap-2">
             <div className="relative flex-1 group">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-teal-400 transition-colors" />
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400 group-focus-within:text-teal-400 transition-colors pointer-events-none" />
               <input
                 type="text"
                 placeholder="Search product by name, brand, weight (e.g. puttu, 500gm)..."
@@ -937,7 +937,7 @@ export default function BillingScreen({
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-300">Cash Received:</span>
                       <div className="relative">
-                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs font-bold">
+                        <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs font-bold pointer-events-none">
                           ₹
                         </span>
                         <input
@@ -946,7 +946,7 @@ export default function BillingScreen({
                           placeholder="e.g. 500"
                           value={cashGiven}
                           onChange={(e) => setCashGiven(e.target.value)}
-                          className={`w-28 text-right pl-6 pr-2.5 py-1.5 bg-slate-950 border rounded-lg text-xs font-extrabold text-white focus:outline-none ${
+                          className={`w-28 text-right pl-7 pr-2.5 py-1.5 bg-slate-950 border rounded-lg text-xs font-extrabold text-white focus:outline-none ${
                             cashShortfall
                               ? 'border-rose-500 focus:border-rose-400'
                               : 'border-slate-700 focus:border-teal-400'

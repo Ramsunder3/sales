@@ -442,7 +442,7 @@ export default function App() {
               onClick={() => setActiveView('admin')}
               className="bg-amber-950/80 hover:bg-amber-900/90 border border-amber-500/60 text-amber-300 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-amber-950/40 hover:scale-105"
             >
-              <AlertTriangle className="w-4 h-4 text-amber-400 animate-bounce" />
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               <span>{pendingSetupCount} Items Need Review</span>
             </button>
           )}
@@ -563,7 +563,7 @@ export default function App() {
                       : 'text-slate-400 hover:text-white hover:bg-slate-900/90 hover:scale-[1.02]'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${tab.isHot && !isActive ? 'text-amber-400' : ''}`} />
+                  <Icon className={`w-4 h-4 shrink-0 ${tab.isHot && !isActive ? 'text-amber-400' : ''}`} />
                   <span className="hidden sm:inline">{tab.label}</span>
                   {tab.isHot && !isActive && (
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse hidden sm:inline-block" />
