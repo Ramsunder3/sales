@@ -141,9 +141,10 @@ export default function ItemSalesScreen({
             <button
               onClick={handleExportCSV}
               className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition shadow"
+              title="Export quantity of each product sold & revenue (.CSV)"
             >
-              <Download className="w-4 h-4 text-teal-400" />
-              Export Report (.CSV)
+              <Download className="w-4 h-4 text-teal-400 shrink-0" />
+              Export Qty Sold (.CSV)
             </button>
           </div>
         </div>

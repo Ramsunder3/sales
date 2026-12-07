@@ -30,7 +30,7 @@ import {
   exportSalesHistoryPDF
 } from '../utils/pdfGenerator';
 import { sendWhatsAppBill } from '../utils/whatsapp';
-import { exportBillsCSV, downloadJSONFile } from '../utils/exportUtils';
+import { exportBillsCSV, exportDailySummaryCSV, downloadJSONFile } from '../utils/exportUtils';
 import { getBillEvents } from '../db/billsRepo';
 import { buildDayWiseLedger, computeCumulativeBillStats } from '../db/reportsRepo';
 import {
@@ -475,14 +475,22 @@ export default function BillHistoryScreen({
             </button>
           )}
 
-          {/* Range Exports: CSV, JSON, PDF */}
+          {/* Range Exports: Bills CSV, Daily Summary CSV, JSON, PDF */}
           <button
             onClick={() => exportBillsCSV(sortedBills, null, stallInfo)}
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition"
-            title="Export filtered sales to CSV"
+            title="Export filtered bills one row per bill (.CSV)"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-            <span>CSV</span>
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Bills CSV</span>
+          </button>
+          <button
+            onClick={() => exportDailySummaryCSV(sortedBills, stallInfo)}
+            className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-teal-300 rounded-xl text-xs font-bold border border-teal-500/40 flex items-center gap-1.5 transition"
+            title="Export daily summary: Total Bills, Total Items & Total Revenue per day (.CSV)"
+          >
+            <CalendarDays className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+            <span>Daily Summary CSV</span>
           </button>
           <button
             onClick={() =>

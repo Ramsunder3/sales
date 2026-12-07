@@ -24,8 +24,11 @@ import {
 import {
   exportProductsCSV,
   exportBillsCSV,
+  exportDailySummaryCSV,
+  exportItemSalesCSV,
   downloadJSONFile
 } from '../utils/exportUtils';
+import { analyzeItemSales } from '../utils/itemSalesAnalyzer';
 import { CATEGORIES } from '../data/seedData';
 import { findMatchingProduct, getDynamicCategories } from '../utils/stockMath';
 import { verifyPin } from '../utils/pinCrypto';
@@ -1114,25 +1117,70 @@ export default function AdminScreen({
 
             <div className="space-y-3 pt-2">
               <button
-                onClick={() => exportProductsCSV(products, stallInfo)}
-                className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-between transition shadow"
+                onClick={() => exportDailySummaryCSV(bills, stallInfo)}
+                className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-teal-500/40 flex items-center justify-between transition shadow"
               >
-                <div className="flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                  <span>Export Inventory &amp; Stock List (.CSV)</span>
+                <div className="flex items-center gap-2 text-left">
+                  <FileSpreadsheet className="w-4 h-4 text-teal-400 shrink-0" />
+                  <div>
+                    <div>Daily Summary — Bills, Items &amp; Revenue (.CSV)</div>
+                    <div className="text-[10px] font-normal text-slate-400">
+                      One row per day with bill count, total items sold, revenue &amp; payment split
+                    </div>
+                  </div>
                 </div>
-                <Download className="w-4 h-4 text-slate-400" />
+                <Download className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                onClick={() => {
+                  const { items } = analyzeItemSales(bills, products, { sortBy: 'qty_desc' });
+                  exportItemSalesCSV(items, 'All_Dates', stallInfo);
+                }}
+                className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-amber-500/40 flex items-center justify-between transition shadow"
+              >
+                <div className="flex items-center gap-2 text-left">
+                  <FileSpreadsheet className="w-4 h-4 text-amber-400 shrink-0" />
+                  <div>
+                    <div>Product Quantity Sold Summary (.CSV)</div>
+                    <div className="text-[10px] font-normal text-slate-400">
+                      Each product&apos;s sold quantity, bill count, revenue &amp; remaining stock
+                    </div>
+                  </div>
+                </div>
+                <Download className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
 
               <button
                 onClick={() => exportBillsCSV(bills, null, stallInfo)}
                 className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-between transition shadow"
               >
-                <div className="flex items-center gap-2">
-                  <FileSpreadsheet className="w-4 h-4 text-teal-400" />
-                  <span>Export Sales Log &amp; Completed Bills (.CSV)</span>
+                <div className="flex items-center gap-2 text-left">
+                  <FileSpreadsheet className="w-4 h-4 text-sky-400 shrink-0" />
+                  <div>
+                    <div>Detailed Bills Log — Bill by Bill (.CSV)</div>
+                    <div className="text-[10px] font-normal text-slate-400">
+                      Full 15-column per-bill export (re-importable via CSV Import)
+                    </div>
+                  </div>
                 </div>
-                <Download className="w-4 h-4 text-slate-400" />
+                <Download className="w-4 h-4 text-slate-400 shrink-0" />
+              </button>
+
+              <button
+                onClick={() => exportProductsCSV(products, stallInfo)}
+                className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-between transition shadow"
+              >
+                <div className="flex items-center gap-2 text-left">
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <div>Inventory &amp; Stock List (.CSV)</div>
+                    <div className="text-[10px] font-normal text-slate-400">
+                      Full 9-column product &amp; stock sheet (re-importable via CSV Import)
+                    </div>
+                  </div>
+                </div>
+                <Download className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
 
               <div className="pt-3 border-t border-slate-800 space-y-2">

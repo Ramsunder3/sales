@@ -14,6 +14,12 @@ import { flushSyncOutbox, pullCloudStateToLocal, computeCountersFromBills, toDbP
 import { resolveEffectiveStall } from '../utils/pdfGenerator';
 import { generateWhatsAppBillMessage } from '../utils/whatsapp';
 import { detectCSVType, parseProductsCSV, parseBillsCSV, parseExportedCSV } from '../utils/csvImporter';
+import {
+  DAILY_SUMMARY_CSV_HEADERS,
+  PRODUCT_QTY_SOLD_CSV_HEADERS,
+  buildDailySummaryCSVRows,
+  buildProductSalesQtyCSVRows
+} from '../utils/exportUtils';
 import { importProductsToDatabase, importBillsToDatabase } from '../db/importRepo';
 
 const createTestDb = () => {
@@ -583,5 +589,87 @@ describe('CSV Import into Database (Products & Bills)', () => {
     expect(unknownRes.type).toBeNull();
     expect(unknownRes.records.length).toBe(0);
     expect(unknownRes.errors.length).toBeGreaterThan(0);
+  });
+
+  it('builds understandable Daily Summary CSV (bills, total items, revenue per day) and Product Qty Sold CSV with totals', () => {
+    const sampleProducts = [
+      { id: 'PROD-01', srNo: 1, name: 'PUTTUPODI', brand: 'Ponkathir', weight: '500GM', mrp: 70, openingQty: 20, currentStock: 16 },
+      { id: 'PROD-02', srNo: 2, name: 'BANANA CHIPS', brand: 'Snacks', weight: '250GM', mrp: 110, openingQty: 10, currentStock: 8 }
+    ];
+    const sampleBills = [
+      {
+        billNo: 'A-1001',
+        stallName: 'Main Stall',
+        saleDate: '2026-12-06',
+        weekday: 'Sunday',
+        createdAt: '2026-12-06T11:00:00+05:30',
+        paymentMode: 'Cash',
+        subtotal: 250,
+        extraDiscount: 10,
+        grandTotal: 240,
+        status: 'active',
+        items: [
+          { productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 2, rate: 70, amount: 140, netAmount: 134 },
+          { productId: 'PROD-02', name: 'BANANA CHIPS', weight: '250GM', qty: 1, rate: 110, amount: 110, netAmount: 106 }
+        ]
+      },
+      {
+        billNo: 'A-1002',
+        stallName: 'Main Stall',
+        saleDate: '2026-12-07',
+        weekday: 'Monday',
+        createdAt: '2026-12-07T15:00:00+05:30',
+        paymentMode: 'UPI',
+        subtotal: 250,
+        extraDiscount: 0,
+        grandTotal: 250,
+        status: 'active',
+        items: [
+          { productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 2, rate: 70, amount: 140, netAmount: 140 },
+          { productId: 'PROD-02', name: 'BANANA CHIPS', weight: '250GM', qty: 1, rate: 110, amount: 110, netAmount: 110 }
+        ]
+      },
+      {
+        billNo: 'A-1003',
+        stallName: 'Main Stall',
+        saleDate: '2026-12-07',
+        weekday: 'Monday',
+        createdAt: '2026-12-07T16:00:00+05:30',
+        paymentMode: 'Cash',
+        subtotal: 70,
+        extraDiscount: 0,
+        grandTotal: 70,
+        status: 'void',
+        items: [{ productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 1, rate: 70, amount: 70 }]
+      }
+    ];
+
+    const dailyRows = buildDailySummaryCSVRows(sampleBills, { stallName: 'Main Stall' });
+    expect(dailyRows[0]).toEqual(DAILY_SUMMARY_CSV_HEADERS);
+    // Row 1 = 2026-12-07 (Monday): 1 active bill, 1 voided, 3 items, ₹250 revenue (UPI)
+    expect(dailyRows[1]).toEqual(['2026-12-07', 'Monday', 'Main Stall', 1, 1, 3, 250, 0, 250, 0, 250, 0, 250]);
+    // Row 2 = 2026-12-06 (Sunday): 1 active bill, 0 voided, 3 items, ₹240 revenue (Cash)
+    expect(dailyRows[2]).toEqual(['2026-12-06', 'Sunday', 'Main Stall', 1, 0, 3, 250, 10, 240, 240, 0, 0, 240]);
+    // Row 3 = TOTAL across 2 days: 2 active bills, 1 voided, 6 items, ₹490 total revenue
+    expect(dailyRows[3][0]).toBe('TOTAL');
+    expect(dailyRows[3][3]).toBe(2);
+    expect(dailyRows[3][4]).toBe(1);
+    expect(dailyRows[3][5]).toBe(6);
+    expect(dailyRows[3][8]).toBe(490);
+
+    const { items } = analyzeItemSales(sampleBills, sampleProducts, { sortBy: 'qty_desc' });
+    const prodRows = buildProductSalesQtyCSVRows(items);
+    expect(prodRows[0]).toEqual(PRODUCT_QTY_SOLD_CSV_HEADERS);
+    // PUTTUPODI sold 4 units (2 bills), ₹274 revenue; BANANA CHIPS sold 2 units (2 bills), ₹216 revenue
+    expect(prodRows[1][1]).toBe('PUTTUPODI');
+    expect(prodRows[1][5]).toBe(4);
+    expect(prodRows[1][7]).toBe(274);
+    expect(prodRows[2][1]).toBe('BANANA CHIPS');
+    expect(prodRows[2][5]).toBe(2);
+    expect(prodRows[2][7]).toBe(216);
+    // TOTAL row sums 6 units sold and ₹490 revenue
+    expect(prodRows[3][1]).toBe('TOTAL (ALL LISTED PRODUCTS)');
+    expect(prodRows[3][5]).toBe(6);
+    expect(prodRows[3][7]).toBe(490);
   });
 });

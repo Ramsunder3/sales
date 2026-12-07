@@ -1,5 +1,8 @@
 import { toSaleDate, getWeekday, formatTimeOnly } from './dateUtils';
 import { sanitizeFileSlug } from './pdfGenerator';
+import { buildDayWiseLedger } from '../db/reportsRepo';
+
+const roundMoney = (val) => Number((Number(val) || 0).toFixed(2));
 
 export const exportToCSV = (filename, rows) => {
   const csvContent = rows
@@ -47,6 +50,39 @@ export const SALES_LOG_CSV_HEADERS = [
   'Edited'
 ];
 
+export const DAILY_SUMMARY_CSV_HEADERS = [
+  'Date',
+  'Day',
+  'Stall Name',
+  'Total Bills',
+  'Voided Bills',
+  'Total Items Sold (Qty)',
+  'Gross Sales (₹)',
+  'Discount (₹)',
+  'Total Revenue (₹)',
+  'Cash Revenue (₹)',
+  'UPI Revenue (₹)',
+  'Card Revenue (₹)',
+  'Avg Bill Value (₹)'
+];
+
+export const PRODUCT_QTY_SOLD_CSV_HEADERS = [
+  'Sr No',
+  'Product Name',
+  'Brand',
+  'Weight',
+  'MRP (₹)',
+  'Quantity Sold',
+  'Bill Count',
+  'Total Revenue (₹)',
+  'Cash Revenue (₹)',
+  'UPI Revenue (₹)',
+  'Card Revenue (₹)',
+  'Remaining Stock',
+  'Last Sold Date',
+  'Status'
+];
+
 export const exportProductsCSV = (products, stallInfo = {}) => {
   const slug = sanitizeFileSlug(stallInfo?.stallName);
   const headers = INVENTORY_CSV_HEADERS;
@@ -55,7 +91,7 @@ export const exportProductsCSV = (products, stallInfo = {}) => {
     p.name,
     p.brand,
     p.weight,
-    p.mrp,
+    roundMoney(p.mrp),
     p.openingQty,
     p.alreadySoldYesterday || 0,
     p.currentStock,
@@ -101,9 +137,9 @@ export const exportBillsCSV = (bills, filenamePrefix = null, stallInfo = {}) => 
       b.paymentMode || 'Cash',
       (b.items || []).reduce((acc, curr) => acc + (parseInt(curr.qty, 10) || 0), 0),
       itemsDetailStr,
-      subtotal,
-      discount,
-      b.grandTotal || 0,
+      roundMoney(subtotal),
+      roundMoney(discount),
+      roundMoney(b.grandTotal || 0),
       b.status || 'active',
       b.isEdited ? 'Yes' : 'No'
     ];
@@ -113,59 +149,163 @@ export const exportBillsCSV = (bills, filenamePrefix = null, stallInfo = {}) => 
   exportToCSV(`${prefix}_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
-export const exportItemSalesCSV = (analyzedItems, dateRangeLabel = 'All_Dates', stallInfo = {}) => {
+/**
+ * Build rows for Day-Wise Summary CSV: Total Bills, Total Items Sold, and Total Revenue per day + ALL DAYS TOTAL.
+ */
+export const buildDailySummaryCSVRows = (bills = [], stallInfo = {}) => {
+  const fallbackStall = stallInfo?.stallName || 'KRL Consolidates';
+  const days = buildDayWiseLedger(bills);
+
+  let totBills = 0;
+  let totVoided = 0;
+  let totUnits = 0;
+  let totGross = 0;
+  let totDiscount = 0;
+  let totNet = 0;
+  let totCash = 0;
+  let totUpi = 0;
+  let totCard = 0;
+
+  const dataRows = days.map((d) => {
+    totBills += d.activeBillsCount;
+    totVoided += d.voidedBillsCount;
+    totUnits += d.unitsSold;
+    totGross += d.grossRevenue;
+    totDiscount += d.discountTotal;
+    totNet += d.netRevenue;
+    totCash += d.cashTotal;
+    totUpi += d.upiTotal;
+    totCard += d.cardTotal;
+
+    const stallsForDay =
+      Array.from(
+        new Set(
+          (d.bills || [])
+            .map((b) => b.stallName || b.stallInfo?.stallName || fallbackStall)
+            .filter(Boolean)
+        )
+      ).join(' | ') || fallbackStall;
+
+    return [
+      d.saleDate,
+      d.weekday,
+      stallsForDay,
+      d.activeBillsCount,
+      d.voidedBillsCount,
+      d.unitsSold,
+      roundMoney(d.grossRevenue),
+      roundMoney(d.discountTotal),
+      roundMoney(d.netRevenue),
+      roundMoney(d.cashTotal),
+      roundMoney(d.upiTotal),
+      roundMoney(d.cardTotal),
+      d.avgTicketValue
+    ];
+  });
+
+  if (days.length > 0) {
+    dataRows.push([
+      'TOTAL',
+      `${days.length} Day${days.length === 1 ? '' : 's'}`,
+      fallbackStall,
+      totBills,
+      totVoided,
+      totUnits,
+      roundMoney(totGross),
+      roundMoney(totDiscount),
+      roundMoney(totNet),
+      roundMoney(totCash),
+      roundMoney(totUpi),
+      roundMoney(totCard),
+      totBills > 0 ? Math.round(totNet / totBills) : 0
+    ]);
+  }
+
+  return [DAILY_SUMMARY_CSV_HEADERS, ...dataRows];
+};
+
+export const exportDailySummaryCSV = (bills, stallInfo = {}, filenamePrefix = null) => {
   const slug = sanitizeFileSlug(stallInfo?.stallName);
-  const headers = [
-    'Sr No',
-    'Product Name',
-    'Brand',
-    'Weight',
-    'MRP (₹)',
-    'Opening Qty',
-    'Units Sold From Bills',
-    'Total Sold Qty',
-    'Net Revenue (₹)',
-    'Bill Count',
-    'Avg Qty / Bill',
-    'Cash Sold (₹)',
-    'UPI Sold (₹)',
-    'Card Sold (₹)',
-    'Last Sold Date',
-    'Last Sold Day',
-    'Last Sold Bill No',
-    'Current Stock',
-    'Sales Status'
-  ];
+  const prefix = filenamePrefix || `${slug}_DailySummary_Bills_Items_Revenue`;
+  const timestamp = toSaleDate(new Date());
+  exportToCSV(`${prefix}_${timestamp}.csv`, buildDailySummaryCSVRows(bills, stallInfo));
+};
+
+/**
+ * Build rows for Product Quantity Sold CSV: clear per-product sold quantities & revenue + TOTAL row.
+ */
+export const buildProductSalesQtyCSVRows = (analyzedItems = []) => {
+  let totQty = 0;
+  let totRev = 0;
+  let totCash = 0;
+  let totUpi = 0;
+  let totCard = 0;
+  let totStock = 0;
 
   const dataRows = analyzedItems.map((item) => {
-    const lastSaleDate = item.lastSoldDateTime ? toSaleDate(item.lastSoldDateTime) : 'None';
-    const lastWeekday = item.lastSoldDateTime ? getWeekday(lastSaleDate) : 'None';
+    const qty = Number(item.totalSoldQty) || 0;
+    const rev = Number(item.totalRevenue) || 0;
+    const cash = Number(item.paymentSplit?.Cash?.amount) || 0;
+    const upi = Number(item.paymentSplit?.UPI?.amount) || 0;
+    const card = Number(item.paymentSplit?.Card?.amount) || 0;
+    const stock = Number(item.currentStock) || 0;
+
+    totQty += qty;
+    totRev += rev;
+    totCash += cash;
+    totUpi += upi;
+    totCard += card;
+    totStock += stock;
+
+    const lastSaleDate = item.lastSoldDateTime ? toSaleDate(item.lastSoldDateTime) : 'Not Sold';
 
     return [
       item.srNo,
       item.name,
       item.brand,
       item.weight,
-      item.mrp,
-      item.openingQty,
-      item.billsSoldQty,
-      item.totalSoldQty,
-      item.totalRevenue,
-      item.billCount,
-      item.avgQtyPerOrder,
-      item.paymentSplit?.Cash?.amount || 0,
-      item.paymentSplit?.UPI?.amount || 0,
-      item.paymentSplit?.Card?.amount || 0,
+      roundMoney(item.mrp),
+      qty,
+      item.billCount || 0,
+      roundMoney(rev),
+      roundMoney(cash),
+      roundMoney(upi),
+      roundMoney(card),
+      stock,
       lastSaleDate,
-      lastWeekday,
-      item.lastSoldBillNo || 'N/A',
-      item.currentStock,
-      item.salesStatus
+      item.salesStatus || ''
     ];
   });
 
+  if (analyzedItems.length > 0) {
+    dataRows.push([
+      '',
+      'TOTAL (ALL LISTED PRODUCTS)',
+      '',
+      '',
+      '',
+      totQty,
+      '',
+      roundMoney(totRev),
+      roundMoney(totCash),
+      roundMoney(totUpi),
+      roundMoney(totCard),
+      totStock,
+      '',
+      ''
+    ]);
+  }
+
+  return [PRODUCT_QTY_SOLD_CSV_HEADERS, ...dataRows];
+};
+
+export const exportItemSalesCSV = (analyzedItems, dateRangeLabel = 'All_Dates', stallInfo = {}) => {
+  const slug = sanitizeFileSlug(stallInfo?.stallName);
   const timestamp = toSaleDate(new Date());
-  exportToCSV(`${slug}_ItemSales_${dateRangeLabel}_${timestamp}.csv`, [headers, ...dataRows]);
+  exportToCSV(
+    `${slug}_ProductQtySold_${dateRangeLabel}_${timestamp}.csv`,
+    buildProductSalesQtyCSVRows(analyzedItems)
+  );
 };
 
 export const downloadJSONFile = (filename, data) => {

@@ -595,6 +595,7 @@ export default function App() {
           <DashboardScreen
             products={products}
             bills={bills}
+            stallInfo={stallInfo}
             onNavigateToItemSales={() => setActiveView('item-sales')}
             onNavigateToHistoryWithDate={handleNavigateToHistoryWithDate}
           />
