@@ -46,6 +46,7 @@ import {
 } from '../db/backupRepo';
 import { isCloudConfigured } from '../db/supabaseClient';
 import { pushLocalSnapshotToCloud } from '../db/sync';
+import CsvImportModal from './CsvImportModal';
 
 const AUTO_LOCK_MS = 10 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -86,6 +87,7 @@ export default function AdminScreen({
   const [deleteItemConfirm, setDeleteItemConfirm] = useState(null);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
   const [overrideModal, setOverrideModal] = useState(null); // { product, newStock, reason }
+  const [csvImportType, setCsvImportType] = useState(null); // null | 'auto' | 'products' | 'bills'
 
   // Tab 2 Inventory management states
   const [inventorySearch, setInventorySearch] = useState('');
@@ -812,7 +814,15 @@ export default function AdminScreen({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => setCsvImportType('products')}
+                className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 border border-teal-500/40 text-teal-300 font-bold text-xs rounded-xl flex items-center gap-1.5 shadow transition"
+              >
+                <Upload className="w-3.5 h-3.5 text-teal-400" />
+                <span>Import CSV</span>
+              </button>
+
               <button
                 onClick={handleResetAllStocksToZero}
                 className="px-3.5 py-2 bg-amber-950/80 hover:bg-amber-900 border border-amber-600/60 text-amber-300 font-bold text-xs rounded-xl flex items-center gap-1.5 shadow transition"
@@ -1124,6 +1134,23 @@ export default function AdminScreen({
                 </div>
                 <Download className="w-4 h-4 text-slate-400" />
               </button>
+
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="text-xs font-bold text-teal-300">
+                  Import CSV Data into Database
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Import Products / Inventory CSV or Sales Log CSV directly into IndexedDB and sync to cloud.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCsvImportType('auto')}
+                  className="w-full py-3 px-4 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-extrabold text-xs rounded-xl shadow flex items-center justify-center gap-2 transition"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Import CSV to Database (Products or Bills)</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1692,6 +1719,18 @@ export default function AdminScreen({
             </div>
           </div>
         </div>
+      )}
+
+      {csvImportType && (
+        <CsvImportModal
+          defaultType={csvImportType}
+          onFlushCloud={onFlushCloud}
+          onImportComplete={(msg) => {
+            setDraftOverrides({});
+            showToast(msg);
+          }}
+          onClose={() => setCsvImportType(null)}
+        />
       )}
     </div>
   );

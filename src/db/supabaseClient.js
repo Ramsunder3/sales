@@ -1,7 +1,12 @@
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || '';
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+const rawUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+const SUPABASE_URL =
+  rawUrl && !/^https?:\/\//i.test(rawUrl) && /^[a-z0-9-]+$/i.test(rawUrl)
+    ? `https://${rawUrl}.supabase.co`
+    : rawUrl;
+
+const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
 export const isCloudConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 

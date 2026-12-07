@@ -13,6 +13,8 @@ import { migrateFromLocalStorage } from '../db/migrateFromLocal';
 import { flushSyncOutbox, pullCloudStateToLocal, computeCountersFromBills, toDbProduct, toDbBill, toDbBillItem } from '../db/sync';
 import { resolveEffectiveStall } from '../utils/pdfGenerator';
 import { generateWhatsAppBillMessage } from '../utils/whatsapp';
+import { detectCSVType, parseProductsCSV, parseBillsCSV, parseExportedCSV } from '../utils/csvImporter';
+import { importProductsToDatabase, importBillsToDatabase } from '../db/importRepo';
 
 const createTestDb = () => {
   const testDb = new Dexie(`test_db_${Math.random().toString(36).slice(2)}`);
@@ -456,5 +458,130 @@ describe('Multi-counter prefixes, sync outbox & cloud history restoration', () =
     expect(generateWhatsAppBillMessage(updatedB1, {})).toContain('MALABAR SNACKS');
     expect(generateWhatsAppBillMessage(keptB2, {})).toContain('KOCHI SPICE STALL');
     expect(generateWhatsAppBillMessage(keptB2, {})).not.toContain('Nanma Onanilavu');
+  });
+});
+
+describe('CSV Import into Database (Products & Bills)', () => {
+  it('parses and merges Inventory CSV into products + sync_outbox', async () => {
+    const csv = [
+      'Sr No,Product Name,Brand,Weight,MRP (₹),Opening Qty,Prior Adjustment Qty,Current Stock,Status',
+      '1,"PONKATHIR WHITE PUTTUPODI","Ponkathir","500GM",70,40,0,35,"In Stock"',
+      '2,"JACKFRUIT HALWA, SPECIAL","Homemade","250GM",150,25,0,25,"In Stock"'
+    ].join('\n');
+
+    expect(detectCSVType(csv.split('\n')[0].split(','))).toBe('products');
+    const parsed = parseProductsCSV(csv);
+    expect(parsed.errors.length).toBe(0);
+    expect(parsed.records.length).toBe(2);
+    expect(parsed.records[1].name).toBe('JACKFRUIT HALWA, SPECIAL');
+
+    const importDb = createTestDb();
+    await importDb.products.put({
+      id: 'PROD-01',
+      srNo: 1,
+      name: 'PONKATHIR WHITE PUTTUPODI',
+      brand: 'Ponkathir',
+      weight: '500GM',
+      mrp: 67,
+      openingQty: 10,
+      currentStock: 10
+    });
+
+    const res = await importProductsToDatabase(parsed.records, { mode: 'merge' }, importDb);
+    expect(res.updatedCount).toBe(1);
+    expect(res.addedCount).toBe(1);
+
+    const allProds = await importDb.products.toArray();
+    expect(allProds.length).toBe(2);
+    expect(allProds.find((p) => p.id === 'PROD-01').mrp).toBe(70);
+    expect(allProds.find((p) => p.id === 'PROD-01').currentStock).toBe(35);
+
+    const outbox = await importDb.sync_outbox.toArray();
+    expect(outbox.some((o) => o.op === 'upsert_products')).toBe(true);
+  });
+
+  it('parses and imports Sales Log CSV into bills, bill_items, and sync_outbox without double-deducting stock', async () => {
+    const csv = [
+      'Bill No,Stall Name,Date,Day,Time,Customer Name,Customer Phone,Payment Mode,Items Count,Items Detail,Subtotal (₹),Discount (₹),Grand Total (₹),Status,Edited',
+      '"B-1010","Malabar Snacks","2026-12-06","Sunday","04:15 pm","Asha","9876543210","UPI",3,"PONKATHIR WHITE PUTTUPODI (500GM) x2 @ ₹70 | BANANA CHIPS (250GM) x1 @ ₹112",252,12,240,"active","No"'
+    ].join('\n');
+
+    const parsed = parseBillsCSV(csv);
+    expect(parsed.errors.length).toBe(0);
+    expect(parsed.records.length).toBe(1);
+    expect(parsed.records[0].items.length).toBe(2);
+
+    const importDb = createTestDb();
+    await importDb.products.put({
+      id: 'PROD-01',
+      srNo: 1,
+      name: 'PONKATHIR WHITE PUTTUPODI',
+      brand: 'Ponkathir',
+      weight: '500GM',
+      mrp: 70,
+      openingQty: 20,
+      currentStock: 18
+    });
+
+    const res1 = await importBillsToDatabase(parsed.records, { duplicateStrategy: 'skip', deductStock: false }, importDb);
+    expect(res1.importedCount).toBe(1);
+    expect(res1.skippedCount).toBe(0);
+
+    // Duplicate import should skip existing B-1010
+    const res2 = await importBillsToDatabase(parsed.records, { duplicateStrategy: 'skip', deductStock: false }, importDb);
+    expect(res2.importedCount).toBe(0);
+    expect(res2.skippedCount).toBe(1);
+
+    const bills = await getAllBillsWithItems(importDb);
+    expect(bills.length).toBe(1);
+    expect(bills[0].billNo).toBe('B-1010');
+    expect(bills[0].stallName).toBe('Malabar Snacks');
+    expect(bills[0].items.length).toBe(2);
+    const netSum = Number(bills[0].items.reduce((s, i) => s + i.netAmount, 0).toFixed(2));
+    expect(netSum).toBe(240);
+
+    // Stock remained untouched (18) because deductStock: false
+    expect((await importDb.products.get('PROD-01')).currentStock).toBe(18);
+    // Counter for B advanced past 1010
+    expect((await importDb.settings.get('billCounter_B')).value).toBe(1011);
+    // Sync outbox queued create_bill
+    expect((await importDb.sync_outbox.toArray()).some((o) => o.op === 'create_bill')).toBe(true);
+  });
+
+  it('strictly rejects non-exported CSV headers and missing Bill No rows without IMP- fallbacks', () => {
+    // 6-column arbitrary product CSV must be rejected
+    const arbitraryProductCsv = [
+      'Product Name,Brand,Weight,MRP (₹),Opening Qty,Current Stock',
+      'PONKATHIR WHITE PUTTUPODI,Ponkathir,500GM,67,30,30'
+    ].join('\n');
+    expect(detectCSVType(arbitraryProductCsv.split('\n')[0].split(','))).toBeNull();
+    const rejectedProd = parseProductsCSV(arbitraryProductCsv);
+    expect(rejectedProd.records.length).toBe(0);
+    expect(rejectedProd.errors.length).toBeGreaterThan(0);
+
+    // Arbitrary / partial bill CSV must be rejected
+    const arbitraryBillCsv = [
+      'Bill No,Grand Total',
+      'B-1001,250'
+    ].join('\n');
+    expect(detectCSVType(arbitraryBillCsv.split('\n')[0].split(','))).toBeNull();
+    const rejectedBill = parseBillsCSV(arbitraryBillCsv);
+    expect(rejectedBill.records.length).toBe(0);
+    expect(rejectedBill.errors.length).toBeGreaterThan(0);
+
+    // Website 15-column header with empty Bill No must skip row and NOT generate IMP-... fallback
+    const missingBillNoCsv = [
+      'Bill No,Stall Name,Date,Day,Time,Customer Name,Customer Phone,Payment Mode,Items Count,Items Detail,Subtotal (₹),Discount (₹),Grand Total (₹),Status,Edited',
+      ',"Malabar Snacks","2026-12-06","Sunday","04:15 pm","Asha","","Cash",1,"ITEM (100GM) x1 @ ₹50",50,0,50,"active","No"'
+    ].join('\n');
+    const parsedMissingBillNo = parseBillsCSV(missingBillNoCsv);
+    expect(parsedMissingBillNo.records.length).toBe(0);
+    expect(parsedMissingBillNo.errors[0]).toContain('Bill No is empty');
+
+    // parseExportedCSV rejects unrelated CSVs
+    const unknownRes = parseExportedCSV('Col A,Col B\n1,2');
+    expect(unknownRes.type).toBeNull();
+    expect(unknownRes.records.length).toBe(0);
+    expect(unknownRes.errors.length).toBeGreaterThan(0);
   });
 });

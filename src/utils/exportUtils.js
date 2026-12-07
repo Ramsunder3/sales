@@ -17,19 +17,39 @@ export const exportToCSV = (filename, rows) => {
   URL.revokeObjectURL(url);
 };
 
+export const INVENTORY_CSV_HEADERS = [
+  'Sr No',
+  'Product Name',
+  'Brand',
+  'Weight',
+  'MRP (₹)',
+  'Opening Qty',
+  'Prior Adjustment Qty',
+  'Current Stock',
+  'Status'
+];
+
+export const SALES_LOG_CSV_HEADERS = [
+  'Bill No',
+  'Stall Name',
+  'Date',
+  'Day',
+  'Time',
+  'Customer Name',
+  'Customer Phone',
+  'Payment Mode',
+  'Items Count',
+  'Items Detail',
+  'Subtotal (₹)',
+  'Discount (₹)',
+  'Grand Total (₹)',
+  'Status',
+  'Edited'
+];
+
 export const exportProductsCSV = (products, stallInfo = {}) => {
   const slug = sanitizeFileSlug(stallInfo?.stallName);
-  const headers = [
-    'Sr No',
-    'Product Name',
-    'Brand',
-    'Weight',
-    'MRP (₹)',
-    'Opening Qty',
-    'Prior Adjustment Qty',
-    'Current Stock',
-    'Status'
-  ];
+  const headers = INVENTORY_CSV_HEADERS;
   const dataRows = products.map((p) => [
     p.srNo,
     p.name,
@@ -57,23 +77,7 @@ export const exportBillsCSV = (bills, filenamePrefix = null, stallInfo = {}) => 
   const slug = sanitizeFileSlug(fallbackStall);
   const prefix = filenamePrefix || `${slug}_SalesLog`;
 
-  const headers = [
-    'Bill No',
-    'Stall Name',
-    'Date',
-    'Day',
-    'Time',
-    'Customer Name',
-    'Customer Phone',
-    'Payment Mode',
-    'Items Count',
-    'Items Detail',
-    'Subtotal (₹)',
-    'Discount (₹)',
-    'Grand Total (₹)',
-    'Status',
-    'Edited'
-  ];
+  const headers = SALES_LOG_CSV_HEADERS;
 
   const dataRows = bills.map((b) => {
     const createdAt = b.createdAt || b.dateTime;
