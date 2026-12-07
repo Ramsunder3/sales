@@ -1,88 +1,97 @@
-import React, { useState, useMemo } from 'react';
-import { 
-  Lock, KeyRound, Save, Download, Upload, RefreshCw, Plus, 
-  Search, CheckCircle, AlertTriangle, Edit3, X, FileSpreadsheet, HardDrive, PackagePlus,
-  Trash2, Ban, CheckSquare, AlertOctagon
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import {
+  Lock,
+  KeyRound,
+  Save,
+  Download,
+  Upload,
+  RefreshCw,
+  Plus,
+  Search,
+  CheckCircle,
+  AlertTriangle,
+  Edit3,
+  X,
+  FileSpreadsheet,
+  HardDrive,
+  PackagePlus,
+  Trash2,
+  Ban,
+  CheckSquare,
+  AlertOctagon,
+  Store
 } from 'lucide-react';
-import { exportProductsCSV, exportBillsCSV, exportFullBackupJSON } from '../utils/exportUtils';
-import { resetToDefaults } from '../utils/storage';
+import {
+  exportProductsCSV,
+  exportBillsCSV,
+  downloadJSONFile
+} from '../utils/exportUtils';
 import { CATEGORIES } from '../data/seedData';
+import { findMatchingProduct, getDynamicCategories } from '../utils/stockMath';
+import { verifyPin } from '../utils/pinCrypto';
+import { toSaleDate, formatBillTimestamp } from '../utils/dateUtils';
+import {
+  addProduct,
+  deleteProductsByIds,
+  clearAllProducts,
+  zeroStockForProducts,
+  resetAllStocksToZero,
+  overrideProductStock,
+  saveAdminBatchProducts
+} from '../db/productsRepo';
+import {
+  buildFullBackupPayload,
+  restoreFullBackup,
+  resetDatabaseToDefaults
+} from '../db/backupRepo';
+import { isCloudConfigured } from '../db/supabaseClient';
+import { pushLocalSnapshotToCloud } from '../db/sync';
 
-export default function AdminScreen({ 
-  products, 
-  onUpdateProducts, 
-  bills, 
-  adminPin, 
+const AUTO_LOCK_MS = 10 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 30 * 1000;
+
+export default function AdminScreen({
+  products = [],
+  bills = [],
+  adminPinHash,
   onUpdateAdminPin,
   stallInfo,
-  onUpdateStallInfo
+  onUpdateStallInfo,
+  lastBackupAt,
+  billsAtLastBackup = 0,
+  lastCloudSyncAt = null,
+  pendingOutboxCount = 0,
+  onPullFromCloud,
+  onFlushCloud,
+  counterPrefix = 'A',
+  onChangeCounterPrefix
 }) {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [lockoutUntil, setLockoutUntil] = useState(0);
 
-  // Admin Sub-tabs: 'yesterday', 'inventory', 'backup', 'settings'
-  const [activeTab, setActiveTab] = useState('yesterday');
+  // Admin Sub-tabs: 'previous', 'inventory', 'backup', 'settings'
+  const [activeTab, setActiveTab] = useState('previous');
   const [searchFilter, setSearchFilter] = useState('');
+  const [adjustmentDate, setAdjustmentDate] = useState(() => toSaleDate(new Date()));
 
-  // Editable local state for batch stock adjustment
-  const [editedProducts, setEditedProducts] = useState(() => JSON.parse(JSON.stringify(products)));
+  // Draft overrides keyed by product ID (avoids setState in useEffect)
+  const [draftOverrides, setDraftOverrides] = useState({});
   const [saveSuccessMsg, setSaveSuccessMsg] = useState('');
 
-  // Delete & Zero Stock states
+  // Modals: Delete, Bulk Delete, Stock Override (replaces window.prompt)
   const [deleteItemConfirm, setDeleteItemConfirm] = useState(null);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [overrideModal, setOverrideModal] = useState(null); // { product, newStock, reason }
 
   // Tab 2 Inventory management states
   const [inventorySearch, setInventorySearch] = useState('');
   const [inventoryBrandFilter, setInventoryBrandFilter] = useState('All');
-  const [inventoryStockFilter, setInventoryStockFilter] = useState('all'); // 'all', 'in_stock', 'low_stock', 'out_of_stock'
+  const [inventoryStockFilter, setInventoryStockFilter] = useState('all');
   const [selectedStockIds, setSelectedStockIds] = useState([]);
-
-  // Filtered edited products list for Tab 1
-  const filteredEdited = useMemo(() => {
-    const q = searchFilter.toLowerCase().trim();
-    return editedProducts.filter(p => !q || p.name.toLowerCase().includes(q) || p.brand.toLowerCase().includes(q) || p.srNo.toString() === q);
-  }, [editedProducts, searchFilter]);
-
-  // Filtered inventory products list for Tab 2
-  const filteredInventory = useMemo(() => {
-    return editedProducts.filter(p => {
-      const q = inventorySearch.toLowerCase().trim();
-      const matchesSearch = !q || 
-        p.name.toLowerCase().includes(q) || 
-        p.brand.toLowerCase().includes(q) || 
-        p.weight.toLowerCase().includes(q) ||
-        p.srNo.toString() === q;
-      
-      const matchesBrand = inventoryBrandFilter === 'All' || p.brand === inventoryBrandFilter;
-
-      const matchesStock = 
-        inventoryStockFilter === 'all' ? true :
-        inventoryStockFilter === 'in_stock' ? (p.currentStock > 5) :
-        inventoryStockFilter === 'low_stock' ? (p.currentStock > 0 && p.currentStock <= 5) :
-        inventoryStockFilter === 'out_of_stock' ? (p.currentStock <= 0) : true;
-
-      return matchesSearch && matchesBrand && matchesStock;
-    });
-  }, [editedProducts, inventorySearch, inventoryBrandFilter, inventoryStockFilter]);
-
-  // Inventory count stats
-  const inventoryStats = useMemo(() => {
-    let inStock = 0;
-    let lowStock = 0;
-    let outOfStock = 0;
-    editedProducts.forEach(p => {
-      if (p.currentStock <= 0) outOfStock++;
-      else if (p.currentStock <= 5) lowStock++;
-      else inStock++;
-    });
-    return { inStock, lowStock, outOfStock, total: editedProducts.length };
-  }, [editedProducts]);
-
-  React.useEffect(() => {
-    setEditedProducts(JSON.parse(JSON.stringify(products)));
-  }, [products]);
 
   // New product modal state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -95,276 +104,407 @@ export default function AdminScreen({
     openingQty: '50'
   });
 
-  // Change PIN state
+  // Stall Settings & Change PIN state
+  const [stallForm, setStallForm] = useState(() => ({
+    stallName: stallInfo?.stallName || '',
+    eventTitle: stallInfo?.eventTitle || '',
+    location: stallInfo?.location || '',
+    headerNote: stallInfo?.headerNote || '',
+    footerNote: stallInfo?.footerNote || ''
+  }));
+  const [stallSaveMsg, setStallSaveMsg] = useState('');
   const [newPin, setNewPin] = useState('');
   const [pinChangeMsg, setPinChangeMsg] = useState('');
 
-  // PIN check handler
-  const handlePinSubmit = (e) => {
+  const lastActivityRef = useRef(0);
+
+  // Auto-lock after 10 minutes of inactivity while authenticated
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    lastActivityRef.current = Date.now();
+    const bump = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', bump);
+    window.addEventListener('keydown', bump);
+    const interval = setInterval(() => {
+      if (Date.now() - lastActivityRef.current > AUTO_LOCK_MS) {
+        setIsAuthenticated(false);
+      }
+    }, 15000);
+    return () => {
+      window.removeEventListener('pointerdown', bump);
+      window.removeEventListener('keydown', bump);
+      clearInterval(interval);
+    };
+  }, [isAuthenticated]);
+
+  const dynamicCategories = useMemo(
+    () => getDynamicCategories(products, CATEGORIES),
+    [products]
+  );
+
+  // Merge live products with any pending batch edits
+  const editedProducts = useMemo(
+    () =>
+      products.map((p) =>
+        draftOverrides[p.id] ? { ...p, ...draftOverrides[p.id] } : p
+      ),
+    [products, draftOverrides]
+  );
+
+  // Units sold per product before vs on/after adjustmentDate
+  const billSalesByProduct = useMemo(() => {
+    const map = new Map();
+    for (const p of products) {
+      let priorBillsQty = 0;
+      let totalActiveBillsQty = 0;
+      for (const b of bills) {
+        if (b.status === 'void' || !Array.isArray(b.items)) continue;
+        const saleDate = b.saleDate || toSaleDate(b.createdAt || b.dateTime);
+        const qty = b.items
+          .filter((i) => Boolean(findMatchingProduct([p], i)))
+          .reduce((s, i) => s + (parseInt(i.qty, 10) || 0), 0);
+        if (qty > 0) {
+          totalActiveBillsQty += qty;
+          if (saleDate < adjustmentDate) {
+            priorBillsQty += qty;
+          }
+        }
+      }
+      map.set(p.id, { priorBillsQty, totalActiveBillsQty });
+    }
+    return map;
+  }, [products, bills, adjustmentDate]);
+
+  const filteredEdited = useMemo(() => {
+    const q = searchFilter.toLowerCase().trim();
+    return editedProducts.filter(
+      (p) =>
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.brand.toLowerCase().includes(q) ||
+        String(p.srNo) === q
+    );
+  }, [editedProducts, searchFilter]);
+
+  const filteredInventory = useMemo(() => {
+    return editedProducts.filter((p) => {
+      const q = inventorySearch.toLowerCase().trim();
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.brand.toLowerCase().includes(q) ||
+        p.weight.toLowerCase().includes(q) ||
+        String(p.srNo) === q;
+
+      const matchesBrand = inventoryBrandFilter === 'All' || p.brand === inventoryBrandFilter;
+
+      const matchesStock =
+        inventoryStockFilter === 'all'
+          ? true
+          : inventoryStockFilter === 'in_stock'
+          ? p.currentStock > 5
+          : inventoryStockFilter === 'low_stock'
+          ? p.currentStock > 0 && p.currentStock <= 5
+          : p.currentStock <= 0;
+
+      return matchesSearch && matchesBrand && matchesStock;
+    });
+  }, [editedProducts, inventorySearch, inventoryBrandFilter, inventoryStockFilter]);
+
+  const inventoryStats = useMemo(() => {
+    let inStock = 0;
+    let lowStock = 0;
+    let outOfStock = 0;
+    editedProducts.forEach((p) => {
+      if (p.currentStock <= 0) outOfStock += 1;
+      else if (p.currentStock <= 5) lowStock += 1;
+      else inStock += 1;
+    });
+    return { inStock, lowStock, outOfStock, total: editedProducts.length };
+  }, [editedProducts]);
+
+  const billsSinceBackup = Math.max(0, bills.length - (billsAtLastBackup || 0));
+
+  const showToast = (msg) => {
+    setSaveSuccessMsg(msg);
+    setTimeout(() => setSaveSuccessMsg(''), 4000);
+  };
+
+  // PIN verification with throttling
+  const handlePinSubmit = async (e) => {
     e.preventDefault();
-    if (pinInput === adminPin) {
+    const now = Date.now();
+    if (lockoutUntil > now) {
+      const secs = Math.ceil((lockoutUntil - now) / 1000);
+      setPinError(`Too many failed attempts. Try again in ${secs}s.`);
+      return;
+    }
+
+    const ok = await verifyPin(pinInput, adminPinHash);
+    if (ok) {
       setIsAuthenticated(true);
       setPinError('');
-      setEditedProducts(JSON.parse(JSON.stringify(products)));
+      setPinInput('');
+      setFailedAttempts(0);
+      setDraftOverrides({});
+      setStallForm({
+        stallName: stallInfo?.stallName || '',
+        eventTitle: stallInfo?.eventTitle || '',
+        location: stallInfo?.location || '',
+        headerNote: stallInfo?.headerNote || '',
+        footerNote: stallInfo?.footerNote || ''
+      });
     } else {
-      setPinError('Incorrect PIN. Please try again.');
+      const nextFails = failedAttempts + 1;
+      setFailedAttempts(nextFails);
+      if (nextFails >= MAX_FAILED_ATTEMPTS) {
+        setLockoutUntil(now + LOCKOUT_MS);
+        setPinError('Too many failed attempts. Locked for 30 seconds.');
+      } else {
+        setPinError(`Incorrect PIN (${nextFails}/${MAX_FAILED_ATTEMPTS}).`);
+      }
     }
   };
 
-  // Yesterday's sales adjustment input change
   const handleQtyChange = (id, field, value) => {
     const numVal = parseInt(value, 10);
-    const safeVal = isNaN(numVal) || numVal < 0 ? 0 : numVal;
+    const safeVal = Number.isNaN(numVal) || numVal < 0 ? 0 : numVal;
+    const baseProd = products.find((p) => p.id === id);
+    if (!baseProd) return;
 
-    setEditedProducts(prev => prev.map(p => {
-      if (p.id === id) {
-        const updated = { ...p, [field]: safeVal };
-        // Recalculate current stock based on openingQty and alreadySoldYesterday
-        if (field === 'openingQty' || field === 'alreadySoldYesterday') {
-          const newOpening = field === 'openingQty' ? safeVal : p.openingQty;
-          const newSoldYesterday = field === 'alreadySoldYesterday' ? safeVal : p.alreadySoldYesterday;
-          
-          // Calculate stock delta from active bills today
-          const soldToday = bills
-            .filter(b => b.status === 'active' && Array.isArray(b.items))
-            .reduce((acc, b) => {
-              const matchingItems = b.items.filter(i => 
-                i.productId === id || 
-                String(i.productId) === String(p.srNo) ||
-                (i.name && p.name && i.name.trim().toUpperCase() === p.name.trim().toUpperCase() &&
-                 i.weight && p.weight && i.weight.trim().toUpperCase() === p.weight.trim().toUpperCase())
-              );
-              const sumQty = matchingItems.reduce((s, i) => s + (parseInt(i.qty, 10) || 0), 0);
-              return acc + sumQty;
-            }, 0);
+    const currentDraft = draftOverrides[id] || {};
+    const merged = { ...baseProd, ...currentDraft, [field]: safeVal };
 
-          updated.currentStock = Math.max(0, newOpening - newSoldYesterday - soldToday);
-          
-          if (field === 'openingQty' && safeVal > 0) {
-            updated.needsQtySetup = false;
-          }
-        }
-        return updated;
+    const newOpening = field === 'openingQty' ? safeVal : merged.openingQty;
+    const newPriorAdjust =
+      field === 'alreadySoldYesterday' ? safeVal : merged.alreadySoldYesterday || 0;
+    const soldInBills = billSalesByProduct.get(id)?.totalActiveBillsQty || 0;
+
+    const updatedCurrentStock = Math.max(0, newOpening - newPriorAdjust - soldInBills);
+
+    setDraftOverrides((prev) => ({
+      ...prev,
+      [id]: {
+        ...currentDraft,
+        [field]: safeVal,
+        currentStock: updatedCurrentStock,
+        needsQtySetup: field === 'openingQty' && safeVal > 0 ? false : merged.needsQtySetup
       }
-      return p;
     }));
   };
 
   const handlePriceChange = (id, value) => {
     const numVal = parseFloat(value);
-    const safeVal = isNaN(numVal) || numVal < 0 ? 0 : numVal;
-
-    setEditedProducts(prev => prev.map(p => {
-      if (p.id === id) {
-        return { 
-          ...p, 
-          mrp: safeVal,
-          needsPriceSetup: false 
-        };
+    const safeVal = Number.isNaN(numVal) || numVal < 0 ? 0 : numVal;
+    setDraftOverrides((prev) => ({
+      ...prev,
+      [id]: {
+        ...(prev[id] || {}),
+        mrp: safeVal,
+        needsPriceSetup: false
       }
-      return p;
     }));
   };
 
-  // Save batch stock adjustments
-  const handleSaveStockAdjustments = () => {
-    onUpdateProducts(editedProducts);
-    setSaveSuccessMsg('All inventory & opening stock adjustments saved successfully!');
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
+  const handleSaveStockAdjustments = async () => {
+    await saveAdminBatchProducts(editedProducts, bills);
+    setDraftOverrides({});
+    showToast('All inventory & opening stock adjustments saved atomically!');
   };
 
-  // Add new product handler
-  const handleAddProductSubmit = (e) => {
+  const handleAddProductSubmit = async (e) => {
     e.preventDefault();
     if (!newProd.name.trim()) return;
 
-    const brandName = newProd.brand === 'CUSTOM'
-      ? (newProd.customBrand.trim() || 'Other')
-      : newProd.brand;
+    const brandName =
+      newProd.brand === 'CUSTOM' ? newProd.customBrand.trim() || 'Other' : newProd.brand;
 
-    const newId = `PROD-${Date.now().toString().slice(-4)}`;
-    const nextSrNo = products.length + 1;
-    const initialQty = parseInt(newProd.openingQty, 10) || 0;
-    const mrpVal = parseFloat(newProd.mrp) || 0;
-
-    const created = {
-      id: newId,
-      srNo: nextSrNo,
-      name: newProd.name.trim().toUpperCase(),
+    const created = await addProduct({
+      name: newProd.name,
       brand: brandName,
-      weight: newProd.weight.trim().toUpperCase() || '1PC',
-      mrp: mrpVal,
-      openingQty: initialQty,
-      alreadySoldYesterday: 0,
-      currentStock: initialQty,
-      needsQtySetup: false,
-      needsPriceSetup: false
-    };
+      weight: newProd.weight,
+      mrp: newProd.mrp,
+      openingQty: newProd.openingQty
+    });
 
-    const updatedList = [...products, created];
-    onUpdateProducts(updatedList);
-    setEditedProducts(JSON.parse(JSON.stringify(updatedList)));
     setShowAddModal(false);
-    setNewProd({ name: '', brand: 'Ponkathir', customBrand: '', weight: '500GM', mrp: '100', openingQty: '50' });
-    setSaveSuccessMsg(`New product "${created.name}" added to catalog successfully!`);
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
+    setNewProd({
+      name: '',
+      brand: 'Ponkathir',
+      customBrand: '',
+      weight: '500GM',
+      mrp: '100',
+      openingQty: '50'
+    });
+    showToast(`New product "${created.name}" added to catalog successfully!`);
   };
 
-  // Delete single stock item from catalog
-  const handleDeleteProduct = (productId) => {
-    const target = products.find(p => p.id === productId);
-    const updated = products.filter(p => p.id !== productId).map((p, idx) => ({ ...p, srNo: idx + 1 }));
-    onUpdateProducts(updated);
-    setEditedProducts(prev => prev.filter(p => p.id !== productId).map((p, idx) => ({ ...p, srNo: idx + 1 })));
+  const handleDeleteProduct = async (productId) => {
+    const target = products.find((p) => p.id === productId);
+    await deleteProductsByIds([productId]);
     setDeleteItemConfirm(null);
-    setSelectedStockIds(prev => prev.filter(id => id !== productId));
-    setSaveSuccessMsg(`Product "${target?.name || ''}" deleted from catalog successfully.`);
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
+    setSelectedStockIds((prev) => prev.filter((id) => id !== productId));
+    showToast(`Product "${target?.name || ''}" deleted from catalog.`);
   };
 
-  // Bulk delete selected stock items
-  const handleBulkDelete = () => {
+  const handleBulkDelete = async () => {
     if (selectedStockIds.length === 0) return;
-    const deleteSet = new Set(selectedStockIds);
     const count = selectedStockIds.length;
-    const updated = products.filter(p => !deleteSet.has(p.id)).map((p, idx) => ({ ...p, srNo: idx + 1 }));
-    onUpdateProducts(updated);
-    setEditedProducts(prev => prev.filter(p => !deleteSet.has(p.id)).map((p, idx) => ({ ...p, srNo: idx + 1 })));
+    await deleteProductsByIds(selectedStockIds);
     setBulkDeleteConfirm(false);
     setSelectedStockIds([]);
-    setSaveSuccessMsg(`${count} stock item${count > 1 ? 's' : ''} deleted from catalog.`);
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
+    showToast(`${count} stock item${count > 1 ? 's' : ''} deleted from catalog.`);
   };
 
-  // Set stock to 0 for a product
-  const handleZeroStock = (productId) => {
-    const target = products.find(p => p.id === productId);
-    const updated = products.map(p => p.id === productId ? { ...p, currentStock: 0 } : p);
-    onUpdateProducts(updated);
-    setEditedProducts(prev => prev.map(p => p.id === productId ? { ...p, currentStock: 0 } : p));
-    setSaveSuccessMsg(`Stock for "${target?.name || ''}" set to 0 (Out of stock).`);
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
+  const handleZeroStock = async (productId) => {
+    const target = products.find((p) => p.id === productId);
+    await zeroStockForProducts([productId], 'Manual zero stock from Admin');
+    showToast(`Stock for "${target?.name || ''}" set to 0.`);
   };
 
-  // Bulk zero stock for selected products
-  const handleBulkZeroStock = () => {
+  const handleBulkZeroStock = async () => {
     if (selectedStockIds.length === 0) return;
-    const zeroSet = new Set(selectedStockIds);
     const count = selectedStockIds.length;
-    const updated = products.map(p => zeroSet.has(p.id) ? { ...p, currentStock: 0 } : p);
-    onUpdateProducts(updated);
-    setEditedProducts(prev => prev.map(p => zeroSet.has(p.id) ? { ...p, currentStock: 0 } : p));
+    await zeroStockForProducts(selectedStockIds, 'Bulk zero stock from Admin');
     setSelectedStockIds([]);
-    setSaveSuccessMsg(`Stock set to 0 for ${count} selected item${count > 1 ? 's' : ''}.`);
-    setTimeout(() => setSaveSuccessMsg(''), 4000);
+    showToast(`Stock set to 0 for ${count} selected item${count > 1 ? 's' : ''}.`);
   };
 
-  // Override stock quantity and save immediately
-  const handleOverrideStock = (productId, currentVal, name) => {
-    const input = prompt(`Enter new available stock for "${name}":`, currentVal);
-    if (input !== null) {
-      const numVal = parseInt(input, 10);
-      const safeVal = isNaN(numVal) || numVal < 0 ? 0 : numVal;
-      const updated = products.map(p => p.id === productId ? { ...p, currentStock: safeVal } : p);
-      onUpdateProducts(updated);
-      setEditedProducts(prev => prev.map(p => p.id === productId ? { ...p, currentStock: safeVal } : p));
-      setSaveSuccessMsg(`Stock updated to ${safeVal} for "${name}".`);
-      setTimeout(() => setSaveSuccessMsg(''), 4000);
-    }
+  const handleConfirmOverrideStock = async (e) => {
+    e.preventDefault();
+    if (!overrideModal) return;
+    await overrideProductStock(
+      overrideModal.product.id,
+      overrideModal.newStock,
+      overrideModal.reason
+    );
+    showToast(
+      `Stock updated to ${overrideModal.newStock} for "${overrideModal.product.name}".`
+    );
+    setOverrideModal(null);
   };
 
-  // Selection handlers for batch operations
   const handleToggleSelectAll = (filteredItems) => {
-    const allFilteredIds = filteredItems.map(p => p.id);
-    const isAllSelected = allFilteredIds.length > 0 && allFilteredIds.every(id => selectedStockIds.includes(id));
+    const allFilteredIds = filteredItems.map((p) => p.id);
+    const isAllSelected =
+      allFilteredIds.length > 0 && allFilteredIds.every((id) => selectedStockIds.includes(id));
     if (isAllSelected) {
-      setSelectedStockIds(prev => prev.filter(id => !allFilteredIds.includes(id)));
+      setSelectedStockIds((prev) => prev.filter((id) => !allFilteredIds.includes(id)));
     } else {
-      setSelectedStockIds(prev => Array.from(new Set([...prev, ...allFilteredIds])));
+      setSelectedStockIds((prev) => Array.from(new Set([...prev, ...allFilteredIds])));
     }
   };
 
   const handleToggleSelectRow = (id) => {
-    setSelectedStockIds(prev => 
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    setSelectedStockIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
   };
 
-  // Reset all products' stock counts to 0 (nothing in stock)
-  const handleResetAllStocksToZero = () => {
-    if (confirm('Are you sure you want to reset all product stock quantities to 0 (nothing in stock)? Product names and prices will remain intact.')) {
-      const zeroed = products.map(p => ({
-        ...p,
-        openingQty: 0,
-        alreadySoldYesterday: 0,
-        currentStock: 0,
-        needsQtySetup: true
-      }));
-      onUpdateProducts(zeroed);
-      setEditedProducts(prev => prev.map(p => ({
-        ...p,
-        openingQty: 0,
-        alreadySoldYesterday: 0,
-        currentStock: 0,
-        needsQtySetup: true
-      })));
+  const handleResetAllStocksToZero = async () => {
+    if (
+      confirm(
+        'Are you sure you want to reset all product stock quantities to 0? Product names and prices remain intact.'
+      )
+    ) {
+      await resetAllStocksToZero();
+      setDraftOverrides({});
       setSelectedStockIds([]);
-      setSaveSuccessMsg('All product stocks have been reset to 0 (nothing in stock).');
-      setTimeout(() => setSaveSuccessMsg(''), 4000);
+      showToast('All product stocks have been reset to 0.');
     }
   };
 
-  // Delete all products from catalog
-  const handleClearAllProducts = () => {
-    if (confirm('WARNING: Are you sure you want to delete ALL stock items from the catalog? This will completely empty your inventory catalog!')) {
-      onUpdateProducts([]);
-      setEditedProducts([]);
+  const handleClearAllProducts = async () => {
+    if (
+      confirm(
+        'WARNING: Are you sure you want to delete ALL stock items from the catalog? This will empty your entire inventory catalog.'
+      )
+    ) {
+      await clearAllProducts();
+      setDraftOverrides({});
       setSelectedStockIds([]);
-      setSaveSuccessMsg('All products have been deleted from catalog.');
-      setTimeout(() => setSaveSuccessMsg(''), 4000);
+      showToast('All products have been deleted from catalog.');
     }
   };
 
-  // JSON Backup Import handler
+  const handleExportFullBackup = async () => {
+    const payload = await buildFullBackupPayload();
+    downloadJSONFile(
+      `KRLConsolidates_FullBackup_${toSaleDate(new Date())}.json`,
+      payload
+    );
+    showToast('Full IndexedDB backup downloaded!');
+  };
+
+  const handlePushLocalToCloud = async () => {
+    try {
+      const res = await pushLocalSnapshotToCloud();
+      showToast(`Uploaded ${res.productsCount} products & ${res.billsCount} bills to cloud!`);
+    } catch (err) {
+      alert(err?.message || 'Failed to upload local data to cloud.');
+    }
+  };
+
+  const handlePullCloudNow = async () => {
+    try {
+      if (onPullFromCloud) await onPullFromCloud();
+      showToast('Synced latest shared history & stock from cloud!');
+    } catch (err) {
+      alert(err?.message || 'Failed to pull from cloud.');
+    }
+  };
+
   const handleRestoreJSON = (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const data = JSON.parse(event.target.result);
-        if (data.products && Array.isArray(data.products)) {
-          onUpdateProducts(data.products);
-          setEditedProducts(JSON.parse(JSON.stringify(data.products)));
-          alert('Backup restored successfully!');
-        } else {
-          alert('Invalid backup file format.');
-        }
+        const result = await restoreFullBackup(data);
+        setDraftOverrides({});
+        showToast(
+          `Restored ${result.productsCount} products and ${result.billsCount} bills (next bill #BILL-${result.billCounter}).`
+        );
       } catch (err) {
-        alert('Failed to parse JSON file.');
+        alert(err?.message || 'Failed to parse or restore JSON backup file.');
       }
     };
     reader.readAsText(file);
   };
 
-  const handleChangePin = (e) => {
+  const handleSaveStallInfo = async (e) => {
+    e.preventDefault();
+    if (!onUpdateStallInfo) return;
+    await onUpdateStallInfo({
+      stallName: stallForm.stallName.trim() || 'KRL Consolidates',
+      eventTitle: stallForm.eventTitle.trim(),
+      location: stallForm.location.trim(),
+      headerNote: stallForm.headerNote.trim(),
+      footerNote: stallForm.footerNote.trim() || 'Thank you! Visit again.'
+    });
+    setStallSaveMsg('Stall & receipt settings updated!');
+    setTimeout(() => setStallSaveMsg(''), 3000);
+  };
+
+  const handleChangePin = async (e) => {
     e.preventDefault();
     if (newPin.length < 4) {
       setPinChangeMsg('PIN must be at least 4 digits.');
       return;
     }
-    onUpdateAdminPin(newPin);
-    setPinChangeMsg('Admin PIN updated successfully!');
+    await onUpdateAdminPin(newPin);
+    setPinChangeMsg('Admin PIN hashed and updated successfully!');
     setNewPin('');
     setTimeout(() => setPinChangeMsg(''), 3000);
   };
 
-  // Lock screen modal if not authenticated
   if (!isAuthenticated) {
     return (
       <div className="max-w-md mx-auto my-12 glass-panel p-8 shadow-2xl border-white/10 text-center animate-fadeIn relative overflow-hidden">
-        {/* Ambient glow behind card */}
         <div className="pointer-events-none absolute -top-16 -left-16 w-36 h-36 bg-teal-500/20 rounded-full blur-2xl" />
         <div className="pointer-events-none absolute -bottom-16 -right-16 w-36 h-36 bg-emerald-500/20 rounded-full blur-2xl" />
 
@@ -373,7 +513,7 @@ export default function AdminScreen({
         </div>
         <h2 className="text-2xl font-black text-white mb-1 font-heading">Admin Security Gate</h2>
         <p className="text-xs text-slate-400 mb-6 max-w-xs mx-auto">
-          Enter PIN to manage inventory stock, configure yesterday's adjustments, and export data.
+          Enter PIN to manage inventory stock, adjust prior-date sales, and manage backups.
         </p>
 
         <form onSubmit={handlePinSubmit} className="space-y-4">
@@ -413,10 +553,10 @@ export default function AdminScreen({
         <div>
           <h2 className="text-xl font-bold text-white flex items-center gap-2">
             <KeyRound className="w-6 h-6 text-teal-400" />
-            Admin & Inventory Management
+            Admin &amp; Inventory Management
           </h2>
           <p className="text-xs text-slate-400">
-            Set opening stock, record yesterday's sales, edit MRPs, and export records.
+            Set opening stock, reconcile previous-day sales, edit MRPs, configure stall info, and export backups.
           </p>
         </div>
 
@@ -426,7 +566,7 @@ export default function AdminScreen({
             className="px-3.5 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 shadow"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>+ Add New Product</span>
+            <span>Add New Product</span>
           </button>
 
           <button
@@ -438,14 +578,32 @@ export default function AdminScreen({
         </div>
       </div>
 
+      {/* Backup reminder banner if many bills created since last backup */}
+      {billsSinceBackup >= 10 && (
+        <div className="bg-amber-950/70 border border-amber-500/50 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>
+              <strong>{billsSinceBackup}</strong> bills recorded since the last JSON backup.
+            </span>
+          </div>
+          <button
+            onClick={handleExportFullBackup}
+            className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-lg transition"
+          >
+            Download Backup Now
+          </button>
+        </div>
+      )}
+
       {/* Admin Tabs Navigation */}
       <div className="flex border-b border-slate-700 gap-4 overflow-x-auto">
         {[
-          { id: 'yesterday', label: "Yesterday's Stock Adjustment", icon: Edit3 },
+          { id: 'previous', label: "Previous Days' Sales Adjustment", icon: Edit3 },
           { id: 'inventory', label: 'Inventory & MRP Edit', icon: FileSpreadsheet },
           { id: 'backup', label: 'Export & Backup', icon: HardDrive },
-          { id: 'settings', label: 'Stall Settings & PIN', icon: KeyRound }
-        ].map(tab => {
+          { id: 'settings', label: 'Stall Settings & PIN', icon: Store }
+        ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
@@ -453,8 +611,8 @@ export default function AdminScreen({
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={`pb-3 px-4 text-sm font-bold flex items-center gap-2 border-b-2 transition whitespace-nowrap ${
-                isActive 
-                  ? 'border-teal-400 text-teal-400' 
+                isActive
+                  ? 'border-teal-400 text-teal-400'
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
@@ -472,31 +630,42 @@ export default function AdminScreen({
         </div>
       )}
 
-      {/* TAB 1: YESTERDAY'S SALES ONE-TIME ADJUSTMENT */}
-      {activeTab === 'yesterday' && (
+      {/* TAB 1: PREVIOUS DAYS' SALES ADJUSTMENT */}
+      {activeTab === 'previous' && (
         <div className="space-y-4">
           <div className="bg-slate-800/90 border border-teal-500/30 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="max-w-2xl">
+            <div className="max-w-2xl space-y-1">
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-amber-400" />
-                Yesterday's Sales One-Time Stock Adjustment
+                Previous Days' Sales &amp; Opening Stock Adjustment
               </h3>
-              <p className="text-xs text-slate-300 mt-1">
-                The stall started before this app went live. Enter how many items were <strong>already sold yesterday</strong> so the app calculates exact current stock: <br />
-                <code className="text-teal-300 font-bold bg-slate-900 px-2 py-0.5 rounded">Current Stock = Opening Qty - Already Sold Yesterday - Today's Sales</code>
+              <p className="text-xs text-slate-300">
+                Compare opening stock against derived bills sold before your selected cutoff date (
+                <strong className="text-teal-300">{adjustmentDate}</strong>) and any manual prior-sheet adjustment.
               </p>
             </div>
 
-            <button
-              onClick={handleSaveStockAdjustments}
-              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-950 flex items-center gap-2 transition"
-            >
-              <Save className="w-4 h-4" />
-              Save All Adjustments
-            </button>
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs">
+                <span className="text-slate-400 font-semibold">Cutoff Date:</span>
+                <input
+                  type="date"
+                  value={adjustmentDate}
+                  onChange={(e) => e.target.value && setAdjustmentDate(e.target.value)}
+                  className="bg-transparent text-white font-bold focus:outline-none"
+                />
+              </div>
+
+              <button
+                onClick={handleSaveStockAdjustments}
+                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-emerald-950 flex items-center gap-2 transition"
+              >
+                <Save className="w-4 h-4" />
+                Save All Adjustments
+              </button>
+            </div>
           </div>
 
-          {/* Search bar for admin table */}
           <div className="relative max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
             <input
@@ -508,21 +677,21 @@ export default function AdminScreen({
             />
           </div>
 
-          {/* Adjustment Table */}
           <div className="glass-panel overflow-hidden">
             <div className="overflow-x-auto max-h-[550px]">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-900 text-slate-300 font-bold uppercase sticky top-0 border-b border-slate-700">
                   <tr>
                     <th className="py-3 px-3">#</th>
-                    <th className="py-3 px-3">Product Name & Weight</th>
+                    <th className="py-3 px-3">Product Name &amp; Weight</th>
                     <th className="py-3 px-3">Brand</th>
                     <th className="py-3 px-3 text-center">MRP (₹)</th>
-                    <th className="py-3 px-3 text-center">Opening Qty (Sheet)</th>
+                    <th className="py-3 px-3 text-center">Opening Qty</th>
+                    <th className="py-3 px-3 text-center">Bills &lt; {adjustmentDate}</th>
                     <th className="py-3 px-3 text-center bg-amber-950/40 text-amber-300 border-x border-amber-800/40">
-                      Already Sold (Yesterday)
+                      Manual Prior Sheet Qty
                     </th>
-                    <th className="py-3 px-3 text-center">Current Available Stock</th>
+                    <th className="py-3 px-3 text-center">Current Stock</th>
                     <th className="py-3 px-3 text-center">Status</th>
                     <th className="py-3 px-3 text-center">Action</th>
                   </tr>
@@ -530,8 +699,12 @@ export default function AdminScreen({
                 <tbody className="divide-y divide-slate-800">
                   {filteredEdited.map((p) => {
                     const needsSetup = p.needsQtySetup || p.needsPriceSetup;
+                    const derivedPrior = billSalesByProduct.get(p.id)?.priorBillsQty || 0;
                     return (
-                      <tr key={p.id} className={`hover:bg-slate-800/50 ${needsSetup ? 'bg-amber-950/20' : ''}`}>
+                      <tr
+                        key={p.id}
+                        className={`hover:bg-slate-800/50 ${needsSetup ? 'bg-amber-950/20' : ''}`}
+                      >
                         <td className="py-2.5 px-3 font-mono text-slate-400">{p.srNo}</td>
                         <td className="py-2.5 px-3">
                           <div className="font-bold text-white">{p.name}</div>
@@ -562,16 +735,29 @@ export default function AdminScreen({
                             }`}
                           />
                         </td>
+                        <td className="py-2.5 px-3 text-center font-mono text-teal-300 font-bold">
+                          {derivedPrior}
+                        </td>
                         <td className="py-2.5 px-3 text-center bg-amber-950/20 border-x border-amber-900/30">
                           <input
                             type="number"
-                            value={p.alreadySoldYesterday}
-                            onChange={(e) => handleQtyChange(p.id, 'alreadySoldYesterday', e.target.value)}
+                            value={p.alreadySoldYesterday || 0}
+                            onChange={(e) =>
+                              handleQtyChange(p.id, 'alreadySoldYesterday', e.target.value)
+                            }
                             className="w-20 text-center py-1 bg-slate-900 border border-amber-500/60 rounded font-extrabold text-amber-300 focus:outline-none focus:border-amber-400"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center font-extrabold text-sm">
-                          <span className={p.currentStock <= 0 ? 'text-rose-400' : p.currentStock <= 5 ? 'text-amber-400' : 'text-emerald-400'}>
+                          <span
+                            className={
+                              p.currentStock <= 0
+                                ? 'text-rose-400'
+                                : p.currentStock <= 5
+                                ? 'text-amber-400'
+                                : 'text-emerald-400'
+                            }
+                          >
                             {p.currentStock}
                           </span>
                         </td>
@@ -608,18 +794,17 @@ export default function AdminScreen({
       {/* TAB 2: INVENTORY & PRODUCT MANAGEMENT */}
       {activeTab === 'inventory' && (
         <div className="space-y-4">
-          {/* Top Title & Add Button */}
           <div className="flex flex-wrap justify-between items-center gap-3">
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-teal-400" />
-                <span>Full Product Catalog & Stock Management</span>
+                <span>Full Product Catalog &amp; Stock Management</span>
                 <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full font-normal border border-slate-700">
                   {filteredInventory.length} of {products.length} Items
                 </span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Manage live counter inventory, override stock counts, zero out depleted items, or delete unwanted stocks from catalog.
+                Manage live counter inventory, override stock with movement audit reasons, zero out depleted items, or delete items.
               </p>
             </div>
 
@@ -627,7 +812,6 @@ export default function AdminScreen({
               <button
                 onClick={handleResetAllStocksToZero}
                 className="px-3.5 py-2 bg-amber-950/80 hover:bg-amber-900 border border-amber-600/60 text-amber-300 font-bold text-xs rounded-xl flex items-center gap-1.5 shadow transition"
-                title="Reset stock counts of all products to 0"
               >
                 <Ban className="w-3.5 h-3.5 text-amber-400" />
                 <span>Reset All Stocks to 0</span>
@@ -643,10 +827,8 @@ export default function AdminScreen({
             </div>
           </div>
 
-          {/* Search & Filters */}
           <div className="glass-panel p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Search Bar */}
               <div className="relative flex-1 min-w-[240px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                 <input
@@ -666,7 +848,6 @@ export default function AdminScreen({
                 )}
               </div>
 
-              {/* Brand Filter */}
               <div className="flex items-center gap-2">
                 <span className="text-xs text-slate-400 font-semibold hidden sm:inline">Brand:</span>
                 <select
@@ -674,38 +855,43 @@ export default function AdminScreen({
                   onChange={(e) => setInventoryBrandFilter(e.target.value)}
                   className="px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-teal-500 cursor-pointer"
                 >
-                  {CATEGORIES.map(cat => (
-                    <option key={cat} value={cat}>{cat === 'All' ? 'All Brands' : cat}</option>
+                  {dynamicCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat === 'All' ? 'All Brands' : cat}
+                    </option>
                   ))}
                 </select>
               </div>
             </div>
 
-            {/* Stock Level Quick Filter Pills */}
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 flex-wrap">
               <div className="flex items-center gap-1.5 overflow-x-auto">
-                <span className="text-[11px] text-slate-400 font-semibold mr-1">Stock Status:</span>
+                <span className="text-[11px] text-slate-400 font-semibold mr-1">
+                  Stock Status:
+                </span>
                 {[
                   { id: 'all', label: 'All', count: inventoryStats.total },
-                  { id: 'in_stock', label: 'In Stock (>5)', count: inventoryStats.inStock, badgeClass: 'text-emerald-400' },
-                  { id: 'low_stock', label: 'Low Stock (1-5)', count: inventoryStats.lowStock, badgeClass: 'text-amber-400' },
-                  { id: 'out_of_stock', label: 'Out of Stock (0)', count: inventoryStats.outOfStock, badgeClass: 'text-rose-400' }
-                ].map(f => {
+                  { id: 'in_stock', label: 'In Stock (>5)', count: inventoryStats.inStock },
+                  { id: 'low_stock', label: 'Low Stock (1-5)', count: inventoryStats.lowStock },
+                  { id: 'out_of_stock', label: 'Out of Stock (0)', count: inventoryStats.outOfStock }
+                ].map((f) => {
                   const isActive = inventoryStockFilter === f.id;
                   return (
                     <button
                       key={f.id}
                       onClick={() => setInventoryStockFilter(f.id)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
-                        isActive 
-                          ? 'bg-teal-600 text-white shadow' 
+                        isActive
+                          ? 'bg-teal-600 text-white shadow'
                           : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
                       }`}
                     >
                       <span>{f.label}</span>
-                      <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                        isActive ? 'bg-teal-800 text-white' : 'bg-slate-800 text-slate-300'
-                      }`}>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          isActive ? 'bg-teal-800 text-white' : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
                         {f.count}
                       </span>
                     </button>
@@ -728,7 +914,6 @@ export default function AdminScreen({
             </div>
           </div>
 
-          {/* Batch Actions Bar (when items selected) */}
           {selectedStockIds.length > 0 && (
             <div className="bg-teal-950/90 border border-teal-500/50 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 shadow-lg animate-fadeIn">
               <div className="flex items-center gap-2">
@@ -742,7 +927,6 @@ export default function AdminScreen({
                 <button
                   onClick={handleBulkZeroStock}
                   className="px-3 py-1.5 bg-amber-950/80 hover:bg-amber-900 border border-amber-600/60 text-amber-300 rounded-lg text-xs font-bold flex items-center gap-1.5 transition"
-                  title="Set available stock to 0 for selected items"
                 >
                   <Ban className="w-3.5 h-3.5" />
                   <span>Zero Stock ({selectedStockIds.length})</span>
@@ -751,7 +935,6 @@ export default function AdminScreen({
                 <button
                   onClick={() => setBulkDeleteConfirm(true)}
                   className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-lg shadow-rose-950 transition"
-                  title="Permanently remove selected stock items from catalog"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete Selected ({selectedStockIds.length})</span>
@@ -767,7 +950,6 @@ export default function AdminScreen({
             </div>
           )}
 
-          {/* Inventory Table */}
           <div className="glass-panel overflow-hidden">
             <div className="overflow-x-auto max-h-[600px]">
               <table className="w-full text-left text-xs border-collapse">
@@ -776,10 +958,12 @@ export default function AdminScreen({
                     <th className="py-3 px-3 text-center w-10">
                       <input
                         type="checkbox"
-                        checked={filteredInventory.length > 0 && filteredInventory.every(p => selectedStockIds.includes(p.id))}
+                        checked={
+                          filteredInventory.length > 0 &&
+                          filteredInventory.every((p) => selectedStockIds.includes(p.id))
+                        }
                         onChange={() => handleToggleSelectAll(filteredInventory)}
                         className="rounded border-slate-700 text-teal-600 focus:ring-0 cursor-pointer w-4 h-4 bg-slate-950"
-                        title="Select/Deselect all filtered items"
                       />
                     </th>
                     <th className="py-3 px-2">#</th>
@@ -797,19 +981,20 @@ export default function AdminScreen({
                     <tr>
                       <td colSpan={9} className="py-12 text-center text-slate-400">
                         <Search className="w-8 h-8 mx-auto opacity-40 mb-2" />
-                        <div className="font-bold text-sm text-slate-300">No stock items match your search criteria.</div>
-                        <div className="text-xs text-slate-500 mt-1">Try clearing filters or search terms.</div>
+                        <div className="font-bold text-sm text-slate-300">
+                          No stock items match your search criteria.
+                        </div>
                       </td>
                     </tr>
                   ) : (
-                    filteredInventory.map(p => {
+                    filteredInventory.map((p) => {
                       const isSelected = selectedStockIds.includes(p.id);
                       const isOutOfStock = p.currentStock <= 0;
                       const isLowStock = p.currentStock > 0 && p.currentStock <= 5;
 
                       return (
-                        <tr 
-                          key={p.id} 
+                        <tr
+                          key={p.id}
                           className={`hover:bg-slate-800/50 transition ${
                             isSelected ? 'bg-teal-950/20' : ''
                           }`}
@@ -823,18 +1008,26 @@ export default function AdminScreen({
                             />
                           </td>
                           <td className="py-2.5 px-2 font-mono text-slate-400">{p.srNo}</td>
-                          <td className="py-2.5 px-3 font-bold text-white">
-                            <div>{p.name}</div>
-                          </td>
+                          <td className="py-2.5 px-3 font-bold text-white">{p.name}</td>
                           <td className="py-2.5 px-3">
                             <span className="bg-slate-900 text-teal-300 px-2 py-0.5 rounded text-[10px] font-semibold border border-slate-800">
                               {p.brand}
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-slate-300 font-mono">{p.weight}</td>
-                          <td className="py-2.5 px-3 text-center font-bold text-emerald-400">₹{p.mrp}</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-emerald-400">
+                            ₹{p.mrp}
+                          </td>
                           <td className="py-2.5 px-3 text-center font-extrabold text-sm font-mono">
-                            <span className={isOutOfStock ? 'text-rose-400' : isLowStock ? 'text-amber-400' : 'text-emerald-400'}>
+                            <span
+                              className={
+                                isOutOfStock
+                                  ? 'text-rose-400'
+                                  : isLowStock
+                                  ? 'text-amber-400'
+                                  : 'text-emerald-400'
+                              }
+                            >
                               {p.currentStock}
                             </span>
                           </td>
@@ -849,16 +1042,19 @@ export default function AdminScreen({
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              {/* Override Stock */}
                               <button
-                                onClick={() => handleOverrideStock(p.id, p.currentStock, p.name)}
+                                onClick={() =>
+                                  setOverrideModal({
+                                    product: p,
+                                    newStock: String(p.currentStock),
+                                    reason: 'Physical stock count adjustment'
+                                  })
+                                }
                                 className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[11px] font-semibold border border-slate-700 transition"
-                                title="Set new stock quantity directly"
                               >
                                 Override
                               </button>
 
-                              {/* Zero Stock (sets stock to 0) */}
                               <button
                                 onClick={() => handleZeroStock(p.id)}
                                 disabled={isOutOfStock}
@@ -867,16 +1063,13 @@ export default function AdminScreen({
                                     ? 'bg-slate-900 text-slate-600 border-slate-800 cursor-not-allowed'
                                     : 'bg-amber-950/40 hover:bg-amber-900/60 text-amber-300 border-amber-700/50'
                                 }`}
-                                title={isOutOfStock ? 'Already out of stock' : 'Quickly set stock to 0'}
                               >
                                 Zero
                               </button>
 
-                              {/* Delete Stock Item from Catalog */}
                               <button
                                 onClick={() => setDeleteItemConfirm(p)}
                                 className="p-1.5 bg-slate-800 hover:bg-rose-950/80 text-slate-400 hover:text-rose-400 rounded-lg border border-slate-700 hover:border-rose-700/60 transition"
-                                title={`Permanently delete "${p.name}" from catalog`}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
@@ -896,14 +1089,13 @@ export default function AdminScreen({
       {/* TAB 3: EXPORT & BACKUP */}
       {activeTab === 'backup' && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* CSV Export Options */}
           <div className="glass-panel p-6 space-y-4">
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Download className="w-5 h-5 text-teal-400" />
               Export Reports (CSV / Excel)
             </h3>
             <p className="text-xs text-slate-400">
-              Download clean CSV spreadsheets to open in Microsoft Excel or Google Sheets for club accounting reconciliation.
+              Download clean CSV spreadsheets with ISO date and weekday columns for accounting reconciliation.
             </p>
 
             <div className="space-y-3 pt-2">
@@ -913,7 +1105,7 @@ export default function AdminScreen({
               >
                 <div className="flex items-center gap-2">
                   <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                  <span>Export Inventory & Stock List (.CSV)</span>
+                  <span>Export Inventory &amp; Stock List (.CSV)</span>
                 </div>
                 <Download className="w-4 h-4 text-slate-400" />
               </button>
@@ -924,41 +1116,92 @@ export default function AdminScreen({
               >
                 <div className="flex items-center gap-2">
                   <FileSpreadsheet className="w-4 h-4 text-teal-400" />
-                  <span>Export Sales Log & Completed Bills (.CSV)</span>
+                  <span>Export Sales Log &amp; Completed Bills (.CSV)</span>
                 </div>
                 <Download className="w-4 h-4 text-slate-400" />
               </button>
             </div>
           </div>
 
-          {/* System Backup & Restore */}
           <div className="glass-panel p-6 space-y-4">
             <h3 className="text-base font-bold text-white flex items-center gap-2">
               <HardDrive className="w-5 h-5 text-teal-400" />
-              System Backup & Restore
+              Full Database Backup &amp; Restore
             </h3>
-            <p className="text-xs text-slate-400">
-              Save a full backup of all sales, bills, and stock data to JSON, or restore from a previous backup file.
-            </p>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Last Backup:</span>
+                <span className="font-semibold text-teal-300">
+                  {lastBackupAt ? formatBillTimestamp(lastBackupAt) : 'Never backed up'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Bills since last backup:</span>
+                <span
+                  className={`font-bold ${
+                    billsSinceBackup >= 10 ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {billsSinceBackup}
+                </span>
+              </div>
+            </div>
 
-            <div className="space-y-3 pt-2">
+            <div className="space-y-3 pt-1">
               <button
-                onClick={() => exportFullBackupJSON(products, bills, stallInfo)}
+                onClick={handleExportFullBackup}
                 className="w-full py-3 px-4 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl shadow flex items-center justify-center gap-2 transition"
               >
                 <Download className="w-4 h-4" />
-                Download Full JSON Backup
+                Download Full JSON Backup (All Tables + Counter)
               </button>
+
+              {isCloudConfigured && (
+                <div className="bg-slate-950/80 border border-teal-500/30 rounded-xl p-3.5 space-y-2.5 text-xs">
+                  <div className="font-bold text-teal-300 flex items-center justify-between">
+                    <span>Cloud Sync (Supabase)</span>
+                    <span className="text-[10px] text-slate-400 font-normal">
+                      {pendingOutboxCount} pending
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Last synced:{' '}
+                    <strong className="text-slate-200">
+                      {lastCloudSyncAt ? formatBillTimestamp(lastCloudSyncAt) : 'Not synced yet'}
+                    </strong>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePullCloudNow}
+                      className="py-2 px-2.5 bg-slate-800 hover:bg-slate-700 text-teal-300 font-bold rounded-lg border border-slate-700 transition"
+                    >
+                      Pull Latest from Cloud
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePushLocalToCloud}
+                      className="py-2 px-2.5 bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 font-bold rounded-lg border border-emerald-700/60 transition"
+                    >
+                      Upload Local to Cloud
+                    </button>
+                  </div>
+                  {onFlushCloud && pendingOutboxCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={onFlushCloud}
+                      className="w-full py-1.5 bg-amber-950/60 hover:bg-amber-900 text-amber-300 font-bold rounded-lg border border-amber-700/50 transition"
+                    >
+                      Flush {pendingOutboxCount} Queued Changes Now
+                    </button>
+                  )}
+                </div>
+              )}
 
               <label className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-2 cursor-pointer transition">
                 <Upload className="w-4 h-4 text-amber-400" />
-                <span>Restore Data from JSON File</span>
-                <input
-                  type="file"
-                  accept=".json"
-                  onChange={handleRestoreJSON}
-                  className="hidden"
-                />
+                <span>Restore Full Backup from JSON File</span>
+                <input type="file" accept=".json" onChange={handleRestoreJSON} className="hidden" />
               </label>
 
               <div className="pt-4 border-t border-slate-800 space-y-2.5">
@@ -967,7 +1210,7 @@ export default function AdminScreen({
                   className="w-full py-2.5 px-3 bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 border border-amber-700/60 font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition"
                 >
                   <Ban className="w-4 h-4 text-amber-400" />
-                  Reset All Stocks to 0 (Clear Quantities)
+                  Reset All Stocks to 0
                 </button>
 
                 <button
@@ -979,10 +1222,14 @@ export default function AdminScreen({
                 </button>
 
                 <button
-                  onClick={() => {
-                    if (confirm('WARNING: Are you sure you want to reset all data back to original seed defaults? This cannot be undone!')) {
-                      resetToDefaults();
-                      window.location.reload();
+                  onClick={async () => {
+                    if (
+                      confirm(
+                        'WARNING: Reset all products, bills, movements, and counter back to original seed defaults?'
+                      )
+                    ) {
+                      await resetDatabaseToDefaults();
+                      showToast('Database reset to seed defaults.');
                     }
                   }}
                   className="w-full py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition"
@@ -996,37 +1243,223 @@ export default function AdminScreen({
         </div>
       )}
 
-      {/* TAB 4: SETTINGS & PIN */}
+      {/* TAB 4: STALL SETTINGS & PIN */}
       {activeTab === 'settings' && (
-        <div className="max-w-md glass-panel p-6 space-y-6">
-          <div>
-            <h3 className="text-base font-bold text-white mb-1">Change Admin PIN</h3>
-            <p className="text-xs text-slate-400">Update security PIN for counter protection.</p>
-          </div>
-
-          <form onSubmit={handleChangePin} className="space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="glass-panel p-6 space-y-5">
             <div>
-              <label className="text-xs font-semibold text-slate-300 block mb-1">New Security PIN</label>
-              <input
-                type="password"
-                placeholder="Enter 4 or 6 digit PIN"
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500 font-mono"
-              />
+              <h3 className="text-base font-bold text-white mb-1 flex items-center gap-2">
+                <Store className="w-4 h-4 text-teal-400" />
+                Stall &amp; Receipt Branding
+              </h3>
+              <p className="text-xs text-slate-400">
+                Used dynamically in the app header, PDF receipts, thermal prints, and WhatsApp bills.
+              </p>
             </div>
 
-            {pinChangeMsg && (
-              <div className="text-xs font-semibold text-emerald-400">{pinChangeMsg}</div>
-            )}
+            <form onSubmit={handleSaveStallInfo} className="space-y-3 text-xs">
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">Stall Name</label>
+                <input
+                  type="text"
+                  value={stallForm.stallName}
+                  onChange={(e) => setStallForm({ ...stallForm, stallName: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">Event Title</label>
+                <input
+                  type="text"
+                  value={stallForm.eventTitle}
+                  onChange={(e) => setStallForm({ ...stallForm, eventTitle: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">Location / Venue</label>
+                <input
+                  type="text"
+                  value={stallForm.location}
+                  onChange={(e) => setStallForm({ ...stallForm, location: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">Header Subtitle</label>
+                <input
+                  type="text"
+                  value={stallForm.headerNote}
+                  onChange={(e) => setStallForm({ ...stallForm, headerNote: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">
+                  Receipt Footer Note
+                </label>
+                <input
+                  type="text"
+                  value={stallForm.footerNote}
+                  onChange={(e) => setStallForm({ ...stallForm, footerNote: e.target.value })}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                />
+              </div>
 
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl transition shadow"
-            >
-              Update PIN
-            </button>
-          </form>
+              {stallSaveMsg && (
+                <div className="text-xs font-semibold text-emerald-400">{stallSaveMsg}</div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl transition shadow"
+              >
+                Save Stall Settings
+              </button>
+            </form>
+          </div>
+
+          <div className="glass-panel p-6 space-y-5 h-fit">
+            <div>
+              <h3 className="text-base font-bold text-white mb-1">Change Admin PIN</h3>
+              <p className="text-xs text-slate-400">
+                Stored using salted PBKDF2-SHA256 hashing. Auto-locks after 10 minutes of inactivity.
+              </p>
+            </div>
+
+            <form onSubmit={handleChangePin} className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-slate-300 block mb-1">
+                  New Security PIN
+                </label>
+                <input
+                  type="password"
+                  placeholder="Enter 4 to 8 digit PIN"
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500 font-mono"
+                />
+              </div>
+
+              {pinChangeMsg && (
+                <div className="text-xs font-semibold text-emerald-400">{pinChangeMsg}</div>
+              )}
+
+              <button
+                type="submit"
+                className="w-full py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs rounded-xl transition shadow"
+              >
+                Update PIN
+              </button>
+            </form>
+
+            {/* Multi-Counter Links */}
+            <div className="pt-4 border-t border-slate-800 space-y-2.5">
+              <div className="text-xs font-bold text-white">
+                Multi-Counter Links (Current: Counter {counterPrefix})
+              </div>
+              <p className="text-[11px] text-slate-400">
+                Share a counter-specific link with each staff member so bill numbers stay unique (e.g. A-1001, B-1001).
+              </p>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                {['A', 'B', 'C', 'D'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={async () => {
+                      if (onChangeCounterPrefix && c === counterPrefix) {
+                        onChangeCounterPrefix(c);
+                      }
+                      const url = `${window.location.origin}${window.location.pathname}?counter=${c}`;
+                      try {
+                        await navigator.clipboard.writeText(url);
+                        showToast(`Copied Counter ${c} link: ${url}`);
+                      } catch {
+                        showToast(`Counter ${c} URL: ${url}`);
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-xl font-bold border transition ${
+                      counterPrefix === c
+                        ? 'bg-teal-950/80 border-teal-500 text-teal-300'
+                        : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    Copy Counter {c} Link
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stock Override Modal (replaces window.prompt) */}
+      {overrideModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
+          <div className="bg-slate-900 border border-teal-500/40 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-700 pb-3">
+              <h3 className="text-base font-bold text-white">Override Available Stock</h3>
+              <button
+                onClick={() => setOverrideModal(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmOverrideStock} className="space-y-3 text-xs">
+              <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                <div className="font-bold text-white">{overrideModal.product.name}</div>
+                <div className="text-slate-400">
+                  Current Stock: <strong>{overrideModal.product.currentStock}</strong>
+                </div>
+              </div>
+              <div>
+                <label className="text-slate-300 font-bold block mb-1">
+                  New Available Stock *
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  required
+                  autoFocus
+                  value={overrideModal.newStock}
+                  onChange={(e) =>
+                    setOverrideModal({ ...overrideModal, newStock: e.target.value })
+                  }
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white font-bold focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div>
+                <label className="text-slate-300 font-bold block mb-1">
+                  Reason (Logged in Stock Movements) *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={overrideModal.reason}
+                  onChange={(e) =>
+                    setOverrideModal({ ...overrideModal, reason: e.target.value })
+                  }
+                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                />
+              </div>
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideModal(null)}
+                  className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-xl"
+                >
+                  Save Override
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -1041,11 +1474,13 @@ export default function AdminScreen({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">Add Custom Product to Catalog</h3>
-                  <p className="text-xs text-slate-400">Save a new item with price and opening inventory.</p>
+                  <p className="text-xs text-slate-400">
+                    Save a new item with price and opening inventory.
+                  </p>
                 </div>
               </div>
-              <button 
-                onClick={() => setShowAddModal(false)} 
+              <button
+                onClick={() => setShowAddModal(false)}
                 className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
               >
                 <X className="w-5 h-5" />
@@ -1068,19 +1503,20 @@ export default function AdminScreen({
                 />
               </div>
 
-              {/* Brand Selector & Custom Brand */}
               <div className="space-y-2">
-                <label className="text-xs text-slate-300 font-bold block">
-                  Brand / Category *
-                </label>
+                <label className="text-xs text-slate-300 font-bold block">Brand / Category *</label>
                 <select
                   value={newProd.brand}
                   onChange={(e) => setNewProd({ ...newProd, brand: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs sm:text-sm text-white focus:outline-none focus:border-teal-500 font-semibold cursor-pointer"
                 >
-                  {CATEGORIES.filter(c => c !== 'All').map(cat => (
-                    <option key={cat} value={cat}>{cat}</option>
-                  ))}
+                  {dynamicCategories
+                    .filter((c) => c !== 'All')
+                    .map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
                   <option value="CUSTOM">+ Custom Brand Name...</option>
                 </select>
 
@@ -1088,7 +1524,7 @@ export default function AdminScreen({
                   <input
                     type="text"
                     required
-                    placeholder="Type custom brand name (e.g. Aachi, MTR, Homemade)..."
+                    placeholder="Type custom brand name..."
                     value={newProd.customBrand}
                     onChange={(e) => setNewProd({ ...newProd, customBrand: e.target.value })}
                     className="w-full px-3.5 py-2 bg-slate-950 border border-teal-500 rounded-xl text-xs text-teal-300 focus:outline-none placeholder-slate-500"
@@ -1096,40 +1532,19 @@ export default function AdminScreen({
                 )}
               </div>
 
-              {/* Weight / Pack Size with Quick Pills */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs text-slate-300 font-bold">Weight / Unit Pack *</label>
-                  <span className="text-[10px] text-slate-400">Click a preset below or type</span>
-                </div>
+                <label className="text-xs text-slate-300 font-bold block mb-1">
+                  Weight / Unit Pack *
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. 500GM, 1KG, 250GM, 1PC"
                   value={newProd.weight}
                   onChange={(e) => setNewProd({ ...newProd, weight: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-xs sm:text-sm text-white focus:outline-none focus:border-teal-500 font-mono font-semibold"
                 />
-                {/* Preset weight buttons */}
-                <div className="flex items-center gap-1.5 flex-wrap mt-2">
-                  {['100GM', '200GM', '250GM', '500GM', '1KG', '2KG', '5KG', '1PC'].map(w => (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => setNewProd({ ...newProd, weight: w })}
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border transition ${
-                        newProd.weight.toUpperCase() === w
-                          ? 'bg-teal-900/80 text-teal-200 border-teal-500'
-                          : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
-                      }`}
-                    >
-                      {w}
-                    </button>
-                  ))}
-                </div>
               </div>
 
-              {/* Price & Opening Stock */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs text-slate-300 font-bold block mb-1">
@@ -1138,9 +1553,8 @@ export default function AdminScreen({
                   <input
                     type="number"
                     required
-                    min="1"
+                    min="0"
                     step="any"
-                    placeholder="e.g. 100"
                     value={newProd.mrp}
                     onChange={(e) => setNewProd({ ...newProd, mrp: e.target.value })}
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-sm font-extrabold text-emerald-400 focus:outline-none focus:border-emerald-500 font-heading"
@@ -1155,7 +1569,6 @@ export default function AdminScreen({
                     type="number"
                     required
                     min="0"
-                    placeholder="e.g. 50"
                     value={newProd.openingQty}
                     onChange={(e) => setNewProd({ ...newProd, openingQty: e.target.value })}
                     className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-700 rounded-xl text-sm font-bold text-white focus:outline-none focus:border-teal-500 font-mono"
@@ -1195,44 +1608,9 @@ export default function AdminScreen({
               <div>
                 <h3 className="text-base font-bold text-white">Delete Stock Item from Catalog?</h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  Are you sure you want to permanently remove this stock item from the inventory?
+                  Are you sure you want to permanently remove {deleteItemConfirm.name}?
                 </p>
               </div>
-            </div>
-
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-2 text-xs">
-              <div className="flex justify-between">
-                <span className="text-slate-400">Product Name:</span>
-                <span className="font-bold text-white text-right">{deleteItemConfirm.name}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Brand / Category:</span>
-                <span className="text-teal-300 font-semibold">{deleteItemConfirm.brand}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Weight / Size:</span>
-                <span className="text-slate-200 font-mono font-semibold">{deleteItemConfirm.weight}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">MRP Selling Price:</span>
-                <span className="text-emerald-400 font-bold">₹{deleteItemConfirm.mrp}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Current Stock:</span>
-                <span className={`font-extrabold ${deleteItemConfirm.currentStock <= 0 ? 'text-rose-400' : 'text-amber-400'}`}>
-                  {deleteItemConfirm.currentStock} units
-                </span>
-              </div>
-            </div>
-
-            <div className="p-3 bg-slate-800/40 border border-slate-700/60 rounded-xl text-[11px] text-slate-400 space-y-1">
-              <div className="text-amber-300 font-bold flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                <span>Permanent Catalog Deletion</span>
-              </div>
-              <p>
-                This item will be deleted from the stock list and billing catalog. Past completed bills that already contain this item will keep their sales audit records.
-              </p>
             </div>
 
             <div className="flex items-center gap-3 pt-2">
@@ -1256,7 +1634,7 @@ export default function AdminScreen({
         </div>
       )}
 
-      {/* Bulk Delete Products Confirmation Modal */}
+      {/* Bulk Delete Confirmation Modal */}
       {bulkDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">
           <div className="bg-slate-900 border border-rose-500/40 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
@@ -1269,35 +1647,9 @@ export default function AdminScreen({
                   Delete {selectedStockIds.length} Stock Items?
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
-                  You are about to permanently delete {selectedStockIds.length} items from the product catalog.
+                  This permanently removes {selectedStockIds.length} items from the catalog.
                 </p>
               </div>
-            </div>
-
-            <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 max-h-52 overflow-y-auto divide-y divide-slate-800/80 text-xs">
-              {products.filter(p => selectedStockIds.includes(p.id)).map(p => (
-                <div key={p.id} className="py-1.5 flex items-center justify-between gap-2">
-                  <div className="truncate">
-                    <span className="font-bold text-white mr-1.5">{p.name}</span>
-                    <span className="text-slate-400 font-mono">({p.weight})</span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[10px] text-teal-300 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800">
-                      {p.brand}
-                    </span>
-                    <span className="text-slate-400 font-mono font-semibold">
-                      {p.currentStock} units
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="p-3 bg-rose-950/30 border border-rose-800/50 rounded-xl text-xs text-rose-300 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>
-                These items will be permanently removed from inventory. (If you only wish to set stock to 0, use <strong>Zero Stock</strong> instead).
-              </span>
             </div>
 
             <div className="flex items-center gap-3 pt-2">

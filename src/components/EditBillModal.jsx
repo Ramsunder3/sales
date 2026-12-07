@@ -1,26 +1,31 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  X, Save, Plus, Minus, Trash2, Edit3, AlertCircle, 
-  Search, CreditCard, Banknote, QrCode, PackageCheck
+import {
+  X,
+  Save,
+  Plus,
+  Minus,
+  Trash2,
+  Edit3,
+  AlertCircle,
+  Search,
+  CreditCard,
+  Banknote,
+  QrCode,
+  PackageCheck
 } from 'lucide-react';
 import { CATEGORIES } from '../data/seedData';
+import { findMatchingProduct, getDynamicCategories, normalizeStr } from '../utils/stockMath';
+import { formatBillTimestamp } from '../utils/dateUtils';
 
-export default function EditBillModal({ 
-  bill, 
-  products = [], 
-  onSave, 
-  onClose 
-}) {
-  // Editable customer info (Hooks always called unconditionally at top)
+export default function EditBillModal({ bill, products = [], onSave, onClose }) {
   const [customerName, setCustomerName] = useState(() => bill?.customerName || '');
   const [customerPhone, setCustomerPhone] = useState(() => bill?.customerPhone || '');
   const [paymentMode, setPaymentMode] = useState(() => bill?.paymentMode || 'Cash');
   const [editReason, setEditReason] = useState(() => bill?.editReason || '');
 
-  // Editable items
   const [items, setItems] = useState(() => {
     if (!bill?.items) return [];
-    return bill.items.map(item => ({
+    return bill.items.map((item) => ({
       ...item,
       qty: parseInt(item.qty, 10) || 1,
       rate: parseFloat(item.rate) || 0,
@@ -28,89 +33,82 @@ export default function EditBillModal({
     }));
   });
 
-  // Financial adjustments
-  const [discount, setDiscount] = useState(() => {
-    return bill?.discount || 0;
-  });
-  const [customGrandTotal, setCustomGrandTotal] = useState('');
+  const [discount, setDiscount] = useState(() => bill?.extraDiscount ?? bill?.discount ?? 0);
+  const [customGrandTotal, setCustomGrandTotal] = useState(() =>
+    bill?.customTotal !== null && bill?.customTotal !== undefined ? String(bill.customTotal) : ''
+  );
   const [stockWarning, setStockWarning] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
 
-  // Search for adding more items to this bill
   const [productSearch, setProductSearch] = useState('');
   const [selectedBrand, setSelectedBrand] = useState('All');
   const [showAddSection, setShowAddSection] = useState(false);
 
-  // Helper to get max allowable stock for this product in this bill
-  // (Available stock in store + quantity already recorded in original bill)
-  const getMaxStockForProduct = (productId, productName, productWeight) => {
-    const product = products.find(p => 
-      p.id === productId || 
-      String(p.srNo) === String(productId) ||
-      (p.name && productName && p.name.trim().toUpperCase() === productName.trim().toUpperCase() &&
-       p.weight && productWeight && p.weight.trim().toUpperCase() === productWeight.trim().toUpperCase())
-    );
+  const dynamicCategories = useMemo(
+    () => getDynamicCategories(products, CATEGORIES),
+    [products]
+  );
+
+  // Max allowable stock = currentStock + qty already recorded in original bill
+  const getMaxStockForItem = (itemLike) => {
+    const product = findMatchingProduct(products, itemLike);
     if (!product) return 999;
 
-    const originalBillItem = (bill?.items || []).find(i => 
-      i.productId === product.id || 
-      String(i.productId) === String(product.srNo) ||
-      (i.name && product.name && i.name.trim().toUpperCase() === product.name.trim().toUpperCase() &&
-       i.weight && product.weight && i.weight.trim().toUpperCase() === product.weight.trim().toUpperCase())
-    );
+    const origQty = (bill?.items || [])
+      .filter((i) => Boolean(findMatchingProduct([product], i)))
+      .reduce((sum, i) => sum + (parseInt(i.qty, 10) || 0), 0);
 
-    const origQty = originalBillItem ? parseInt(originalBillItem.qty, 10) || 0 : 0;
     const currentStock = parseInt(product.currentStock, 10) || 0;
-
     return currentStock + origQty;
   };
 
-  // Subtotal calculation
-  const subtotal = useMemo(() => {
-    return items.reduce((sum, item) => sum + (item.rate * item.qty), 0);
-  }, [items]);
+  const subtotal = useMemo(
+    () => items.reduce((sum, item) => sum + item.rate * item.qty, 0),
+    [items]
+  );
 
-  // Grand Total calculation (Actual price without round off)
-  const { grandTotal, totalDiscount, roundOffAmount, isCustomOverride } = useMemo(() => {
-    if (customGrandTotal !== '' && !isNaN(parseFloat(customGrandTotal))) {
+  const { grandTotal, totalDiscount, isCustomOverride, customExceedsSubtotal } = useMemo(() => {
+    if (customGrandTotal !== '' && !Number.isNaN(parseFloat(customGrandTotal))) {
       const overrideVal = Math.max(0, parseFloat(customGrandTotal));
       return {
         grandTotal: overrideVal,
         totalDiscount: Math.max(0, subtotal - overrideVal),
-        roundOffAmount: 0,
-        isCustomOverride: true
+        isCustomOverride: true,
+        customExceedsSubtotal: overrideVal > subtotal
       };
     }
 
-    const manualDisc = parseFloat(discount) || 0;
+    const manualDisc = Math.max(0, parseFloat(discount) || 0);
     const afterManual = Math.max(0, subtotal - manualDisc);
 
     return {
       grandTotal: afterManual,
-      totalDiscount: manualDisc,
-      roundOffAmount: 0,
-      isCustomOverride: false
+      totalDiscount: Math.min(subtotal, manualDisc),
+      isCustomOverride: false,
+      customExceedsSubtotal: false
     };
   }, [subtotal, discount, customGrandTotal]);
 
-  // Real-time Inventory Impact Calculation (Comparing original bill vs edited items)
+  // Real-time Inventory Impact Calculation
   const stockChanges = useMemo(() => {
     if (!bill?.items) return [];
     const changes = [];
+    const allKeys = new Set();
 
-    // Collect all involved product IDs/names across original bill and edited items
-    const allProductIds = new Set();
-    bill.items.forEach(i => allProductIds.add(i.productId || i.name));
-    items.forEach(i => allProductIds.add(i.productId || i.name));
+    const getKey = (i) =>
+      i.productId || `${normalizeStr(i.name)}__${normalizeStr(i.weight)}`;
 
-    allProductIds.forEach(idKey => {
-      const origItems = bill.items.filter(i => (i.productId || i.name) === idKey);
+    bill.items.forEach((i) => allKeys.add(getKey(i)));
+    items.forEach((i) => allKeys.add(getKey(i)));
+
+    allKeys.forEach((key) => {
+      const origItems = bill.items.filter((i) => getKey(i) === key);
       const origQty = origItems.reduce((sum, i) => sum + (parseInt(i.qty, 10) || 0), 0);
 
-      const editedMatching = items.filter(i => (i.productId || i.name) === idKey);
+      const editedMatching = items.filter((i) => getKey(i) === key);
       const editedQty = editedMatching.reduce((sum, i) => sum + (parseInt(i.qty, 10) || 0), 0);
 
-      const delta = origQty - editedQty; // + means returning to stock, - means deducting from stock
-
+      const delta = origQty - editedQty;
       const refItem = editedMatching[0] || origItems[0];
       if (refItem) {
         changes.push({
@@ -127,38 +125,44 @@ export default function EditBillModal({
     return changes;
   }, [bill, items]);
 
-  // Filtered products list for the "Add Product" drawer
   const catalogFiltered = useMemo(() => {
-    return products.filter(p => {
+    return products.filter((p) => {
       const matchesCategory = selectedBrand === 'All' || p.brand === selectedBrand;
       const q = productSearch.toLowerCase().trim();
-      const matchesSearch = !q || 
-        p.name.toLowerCase().includes(q) || 
-        p.brand.toLowerCase().includes(q) || 
+      const matchesSearch =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.brand.toLowerCase().includes(q) ||
         p.weight.toLowerCase().includes(q) ||
-        p.srNo.toString() === q;
+        String(p.srNo) === q;
       return matchesCategory && matchesSearch;
     });
   }, [products, selectedBrand, productSearch]);
 
   if (!bill) return null;
 
-  // Handle updating item quantity
+  const isVoided = bill.status === 'void';
+
   const handleUpdateQty = (index, delta) => {
-    setItems(prevItems => {
+    setItems((prevItems) => {
       const newItems = [...prevItems];
       const target = newItems[index];
       if (!target) return prevItems;
 
       const newQty = target.qty + delta;
       if (newQty <= 0) {
-        // If reduced to 0, remove item
+        if (prevItems.length <= 1) {
+          setStockWarning('A bill must contain at least 1 item. Use Void Bill to cancel.');
+          return prevItems;
+        }
         return newItems.filter((_, i) => i !== index);
       }
 
-      const maxStock = getMaxStockForProduct(target.productId, target.name, target.weight);
+      const maxStock = getMaxStockForItem(target);
       if (newQty > maxStock) {
-        setStockWarning(`Cannot increase beyond available stock headroom (${maxStock} units max).`);
+        setStockWarning(
+          `Cannot increase beyond available stock headroom (${maxStock} units max).`
+        );
         return prevItems;
       }
 
@@ -173,17 +177,17 @@ export default function EditBillModal({
 
   const handleSetExactQty = (index, val) => {
     const qty = parseInt(val, 10);
-    if (isNaN(qty) || qty <= 0) {
-      setItems(prev => prev.filter((_, i) => i !== index));
+    if (Number.isNaN(qty) || qty <= 0) {
+      handleRemoveItem(index);
       return;
     }
 
-    setItems(prevItems => {
+    setItems((prevItems) => {
       const newItems = [...prevItems];
       const target = newItems[index];
       if (!target) return prevItems;
 
-      const maxStock = getMaxStockForProduct(target.productId, target.name, target.weight);
+      const maxStock = getMaxStockForItem(target);
       const safeQty = Math.min(qty, maxStock);
 
       if (qty > maxStock) {
@@ -199,15 +203,14 @@ export default function EditBillModal({
     });
   };
 
-  // Handle updating rate per unit
   const handleUpdateRate = (index, val) => {
     const rate = parseFloat(val);
-    setItems(prevItems => {
+    setItems((prevItems) => {
       const newItems = [...prevItems];
       const target = newItems[index];
       if (!target) return prevItems;
 
-      const safeRate = isNaN(rate) || rate < 0 ? 0 : rate;
+      const safeRate = Number.isNaN(rate) || rate < 0 ? 0 : rate;
       newItems[index] = {
         ...target,
         rate: safeRate,
@@ -217,28 +220,30 @@ export default function EditBillModal({
     });
   };
 
-  // Handle removing item
   const handleRemoveItem = (index) => {
     if (items.length <= 1) {
-      setStockWarning('A bill must contain at least 1 item. If you wish to cancel this bill entirely, use the "Void Bill" option.');
+      setStockWarning(
+        'A bill must contain at least 1 item. If you wish to cancel this bill entirely, use the "Void Bill" option.'
+      );
       return;
     }
-    setItems(prev => prev.filter((_, i) => i !== index));
+    setItems((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Handle adding product from catalog into this bill
   const handleAddProduct = (product) => {
-    const maxStock = getMaxStockForProduct(product.id, product.name, product.weight);
+    const maxStock = getMaxStockForItem({
+      productId: product.id,
+      name: product.name,
+      weight: product.weight
+    });
     if (maxStock <= 0) {
       setStockWarning(`"${product.name}" is out of stock.`);
       return;
     }
 
-    setItems(prevItems => {
-      const existingIdx = prevItems.findIndex(i => 
-        i.productId === product.id || 
-        (i.name && product.name && i.name.trim().toUpperCase() === product.name.trim().toUpperCase() &&
-         i.weight && product.weight && i.weight.trim().toUpperCase() === product.weight.trim().toUpperCase())
+    setItems((prevItems) => {
+      const existingIdx = prevItems.findIndex((i) =>
+        Boolean(findMatchingProduct([product], i))
       );
 
       if (existingIdx >= 0) {
@@ -254,8 +259,10 @@ export default function EditBillModal({
           amount: (existing.qty + 1) * existing.rate
         };
         return updated;
-      } else {
-        return [...prevItems, {
+      }
+      return [
+        ...prevItems,
+        {
           productId: product.id,
           name: product.name,
           brand: product.brand,
@@ -263,50 +270,57 @@ export default function EditBillModal({
           qty: 1,
           rate: product.mrp,
           amount: product.mrp
-        }];
-      }
+        }
+      ];
     });
   };
 
-  // Handle Save
-  const handleSaveBill = (e) => {
+  const handleSaveBill = async (e) => {
     e.preventDefault();
+    if (isVoided || isSaving) return;
 
     if (items.length === 0) {
       setStockWarning('Cannot save an empty bill. Please add at least 1 item.');
       return;
     }
 
-    const updatedBill = {
-      ...bill,
-      customerName: customerName.trim() || undefined,
-      customerPhone: customerPhone.trim() || undefined,
-      paymentMode,
-      subtotal,
-      discount: totalDiscount,
-      roundOffAmount,
-      grandTotal,
-      isEdited: true,
-      editedAt: new Date().toISOString(),
-      editReason: editReason.trim() || undefined,
-      items: items.map(item => ({
-        productId: item.productId,
-        name: item.name,
-        brand: item.brand,
-        weight: item.weight,
-        qty: item.qty,
-        rate: item.rate,
-        amount: item.qty * item.rate
-      }))
-    };
+    setIsSaving(true);
+    try {
+      const updatedBill = {
+        ...bill,
+        customerName: customerName.trim() || undefined,
+        customerPhone: customerPhone.trim() || undefined,
+        paymentMode,
+        subtotal,
+        extraDiscount: totalDiscount,
+        discount: totalDiscount,
+        customTotal: isCustomOverride ? grandTotal : null,
+        grandTotal,
+        isEdited: true,
+        editedAt: new Date().toISOString(),
+        editReason: editReason.trim() || undefined,
+        items: items.map((item) => ({
+          productId: item.productId,
+          name: item.name,
+          brand: item.brand,
+          weight: item.weight,
+          qty: item.qty,
+          rate: item.rate,
+          amount: item.qty * item.rate
+        }))
+      };
 
-    onSave(updatedBill);
+      await onSave(updatedBill);
+    } catch (err) {
+      setStockWarning(err?.message || 'Failed to update bill.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-md animate-fadeIn">
       <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]">
-        
         {/* Top Header */}
         <div className="px-5 py-3.5 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -323,13 +337,13 @@ export default function EditBillModal({
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Original Date: {new Date(bill.dateTime).toLocaleString('en-IN')}
+                Original Date: {formatBillTimestamp(bill.createdAt || bill.dateTime)}
               </p>
             </div>
           </div>
 
-          <button 
-            onClick={onClose} 
+          <button
+            onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-700 transition"
           >
             <X className="w-5 h-5" />
@@ -338,15 +352,19 @@ export default function EditBillModal({
 
         {/* Scrollable Content Body */}
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
-          
-          {/* Warning Banner if any */}
+          {isVoided && (
+            <div className="bg-rose-950/90 border border-rose-500 rounded-xl p-3.5 text-rose-200 text-xs">
+              This bill has been voided and cannot be edited.
+            </div>
+          )}
+
           {stockWarning && (
             <div className="bg-rose-950/90 border border-rose-500 rounded-xl p-3.5 flex items-center justify-between text-rose-200 text-xs shadow-lg animate-fadeIn">
               <div className="flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{stockWarning}</span>
               </div>
-              <button 
+              <button
                 onClick={() => setStockWarning(null)}
                 className="text-rose-400 hover:text-white p-1"
               >
@@ -358,13 +376,15 @@ export default function EditBillModal({
           {/* Section 1: Customer Details & Payment Mode */}
           <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
             <div className="text-xs font-bold text-slate-300 flex items-center justify-between">
-              <span>Customer & Payment Information</span>
+              <span>Customer &amp; Payment Information</span>
               <span className="text-[10px] text-slate-500 font-normal">Fix mistyped details</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-[11px] text-slate-400 font-semibold block mb-1">Customer Name</label>
+                <label className="text-[11px] text-slate-400 font-semibold block mb-1">
+                  Customer Name
+                </label>
                 <input
                   type="text"
                   placeholder="Walk-in Customer"
@@ -375,7 +395,9 @@ export default function EditBillModal({
               </div>
 
               <div>
-                <label className="text-[11px] text-slate-400 font-semibold block mb-1">Customer Phone Number</label>
+                <label className="text-[11px] text-slate-400 font-semibold block mb-1">
+                  Customer Phone Number
+                </label>
                 <input
                   type="tel"
                   placeholder="e.g. 9840123456"
@@ -386,15 +408,16 @@ export default function EditBillModal({
               </div>
             </div>
 
-            {/* Payment Mode Selector */}
             <div>
-              <label className="text-[11px] text-slate-400 font-semibold block mb-1.5">Payment Mode</label>
+              <label className="text-[11px] text-slate-400 font-semibold block mb-1.5">
+                Payment Mode
+              </label>
               <div className="grid grid-cols-3 gap-2">
                 {[
-                  { id: 'Cash', label: 'Cash', sub: 'Discounted', icon: Banknote },
+                  { id: 'Cash', label: 'Cash', sub: 'Counter Cash', icon: Banknote },
                   { id: 'UPI', label: 'GPay / UPI', sub: 'Exact Amt', icon: QrCode },
-                  { id: 'Card', label: 'Card', sub: 'Exact Amt', icon: CreditCard }
-                ].map(mode => {
+                  { id: 'Card', label: 'Card', sub: 'POS Swipe', icon: CreditCard }
+                ].map((mode) => {
                   const Icon = mode.icon;
                   const isSelected = paymentMode === mode.id;
                   return (
@@ -403,14 +426,18 @@ export default function EditBillModal({
                       type="button"
                       onClick={() => setPaymentMode(mode.id)}
                       className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                        isSelected 
-                          ? 'bg-teal-600 text-white shadow-md border border-teal-400' 
+                        isSelected
+                          ? 'bg-teal-600 text-white shadow-md border border-teal-400'
                           : 'bg-slate-900 text-slate-400 border border-slate-800 hover:bg-slate-800'
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5" />
                       <span>{mode.label}</span>
-                      <span className={`text-[9px] font-normal ${isSelected ? 'text-teal-200' : 'text-slate-500'}`}>
+                      <span
+                        className={`text-[9px] font-normal ${
+                          isSelected ? 'text-teal-200' : 'text-slate-500'
+                        }`}
+                      >
                         ({mode.sub})
                       </span>
                     </button>
@@ -424,8 +451,10 @@ export default function EditBillModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold text-slate-200 flex items-center gap-2">
-                <span>Items in Bill ({items.reduce((a,c)=>a+c.qty, 0)} units)</span>
-                <span className="text-[10px] text-slate-400 font-normal">Edit quantities, rates or remove items</span>
+                <span>Items in Bill ({items.reduce((a, c) => a + c.qty, 0)} units)</span>
+                <span className="text-[10px] text-slate-400 font-normal">
+                  Edit quantities, rates or remove items
+                </span>
               </div>
 
               <button
@@ -438,7 +467,6 @@ export default function EditBillModal({
               </button>
             </div>
 
-            {/* Optional Catalog Drawer to Add Omitted Items */}
             {showAddSection && (
               <div className="bg-slate-950 border border-teal-500/30 rounded-xl p-3 space-y-2.5 animate-fadeIn">
                 <div className="flex items-center gap-2">
@@ -457,28 +485,38 @@ export default function EditBillModal({
                     onChange={(e) => setSelectedBrand(e.target.value)}
                     className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-slate-300 focus:outline-none"
                   >
-                    {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                    {dynamicCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1 divide-y divide-slate-800/60">
-                  {catalogFiltered.map(p => {
-                    const maxStock = getMaxStockForProduct(p.id, p.name, p.weight);
+                  {catalogFiltered.map((p) => {
+                    const maxStock = getMaxStockForItem({
+                      productId: p.id,
+                      name: p.name,
+                      weight: p.weight
+                    });
                     const isOut = maxStock <= 0;
 
                     return (
                       <div key={p.id} className="pt-1.5 flex items-center justify-between text-xs">
                         <div>
                           <span className="font-bold text-white">{p.name}</span>
-                          <span className="text-slate-400 text-[11px] ml-1.5">({p.weight}) • ₹{p.mrp}</span>
+                          <span className="text-slate-400 text-[11px] ml-1.5">
+                            ({p.weight}) • ₹{p.mrp}
+                          </span>
                         </div>
                         <button
                           type="button"
                           disabled={isOut}
                           onClick={() => handleAddProduct(p)}
                           className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
-                            isOut 
-                              ? 'bg-slate-800 text-slate-600 cursor-not-allowed' 
+                            isOut
+                              ? 'bg-slate-800 text-slate-600 cursor-not-allowed'
                               : 'bg-teal-600 hover:bg-teal-500 text-white shadow'
                           }`}
                         >
@@ -506,18 +544,18 @@ export default function EditBillModal({
                 </thead>
                 <tbody className="divide-y divide-slate-800/80">
                   {items.map((item, idx) => {
-                    const maxStock = getMaxStockForProduct(item.productId, item.name, item.weight);
+                    const maxStock = getMaxStockForItem(item);
 
                     return (
                       <tr key={idx} className="hover:bg-slate-900/40">
                         <td className="py-2.5 px-3">
                           <div className="font-bold text-white">{item.name}</div>
                           <div className="text-[10px] text-slate-400">
-                            {item.weight} • <span className="text-slate-500">Max avail: {maxStock}</span>
+                            {item.weight} •{' '}
+                            <span className="text-slate-500">Max avail: {maxStock}</span>
                           </div>
                         </td>
 
-                        {/* Qty controller */}
                         <td className="py-2.5 px-2 text-center">
                           <div className="inline-flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg p-0.5">
                             <button
@@ -527,7 +565,7 @@ export default function EditBillModal({
                             >
                               <Minus className="w-3 h-3" />
                             </button>
-                            
+
                             <input
                               type="number"
                               min="1"
@@ -547,23 +585,21 @@ export default function EditBillModal({
                           </div>
                         </td>
 
-                        {/* Rate input */}
                         <td className="py-2.5 px-2 text-center">
                           <input
                             type="number"
                             min="0"
+                            step="any"
                             value={item.rate}
                             onChange={(e) => handleUpdateRate(idx, e.target.value)}
                             className="w-16 bg-slate-900 text-emerald-400 font-bold border border-slate-700 rounded px-1.5 py-1 text-center text-xs focus:outline-none focus:border-teal-500"
                           />
                         </td>
 
-                        {/* Line Total */}
                         <td className="py-2.5 px-3 text-right font-extrabold text-white text-xs">
                           ₹{item.qty * item.rate}
                         </td>
 
-                        {/* Delete Action */}
                         <td className="py-2.5 px-2 text-center">
                           <button
                             type="button"
@@ -596,7 +632,6 @@ export default function EditBillModal({
               </div>
             )}
 
-            {/* Manual Custom Override */}
             <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-800/80">
               <div className="flex items-center gap-1 text-amber-300 font-semibold">
                 <Edit3 className="w-3.5 h-3.5" />
@@ -611,6 +646,12 @@ export default function EditBillModal({
                 className="w-24 text-right px-2 py-1 bg-amber-950/40 border border-amber-500/50 rounded text-xs text-amber-300 font-bold focus:outline-none focus:border-amber-400 placeholder-slate-500"
               />
             </div>
+
+            {customExceedsSubtotal && (
+              <div className="text-[11px] text-amber-300">
+                Warning: Manual total (₹{grandTotal}) exceeds subtotal (₹{subtotal}).
+              </div>
+            )}
 
             {!isCustomOverride && (
               <div className="flex items-center justify-between text-xs">
@@ -639,37 +680,39 @@ export default function EditBillModal({
                 <PackageCheck className="w-4 h-4 text-teal-400" />
                 <span>Inventory Stock Impact Upon Saving</span>
               </div>
-              <span className="text-[10px] text-slate-400">Automatic live sync</span>
+              <span className="text-[10px] text-slate-400">Atomic IndexedDB sync</span>
             </div>
 
             <div className="space-y-1 text-xs">
               {stockChanges.length === 0 ? (
                 <div className="text-slate-500 text-[11px] italic">No items changed.</div>
               ) : (
-                stockChanges.map((sc, i) => {
-                  return (
-                    <div key={i} className="flex items-center justify-between py-1 border-b border-slate-900 last:border-0">
-                      <div className="font-medium text-slate-300 truncate max-w-[280px]">
-                        {sc.name} <span className="text-slate-500 text-[10px]">({sc.weight})</span>
-                      </div>
-                      <div className="text-right">
-                        {sc.delta > 0 ? (
-                          <span className="text-emerald-400 font-bold bg-emerald-950/60 border border-emerald-800 px-2 py-0.5 rounded text-[11px]">
-                            +{sc.delta} units returned to stock
-                          </span>
-                        ) : sc.delta < 0 ? (
-                          <span className="text-amber-400 font-bold bg-amber-950/60 border border-amber-800 px-2 py-0.5 rounded text-[11px]">
-                            {sc.delta} units deducted from stock
-                          </span>
-                        ) : (
-                          <span className="text-slate-500 text-[10px]">
-                            Qty unchanged ({sc.editedQty})
-                          </span>
-                        )}
-                      </div>
+                stockChanges.map((sc, i) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between py-1 border-b border-slate-900 last:border-0"
+                  >
+                    <div className="font-medium text-slate-300 truncate max-w-[280px]">
+                      {sc.name}{' '}
+                      <span className="text-slate-500 text-[10px]">({sc.weight})</span>
                     </div>
-                  );
-                })
+                    <div className="text-right">
+                      {sc.delta > 0 ? (
+                        <span className="text-emerald-400 font-bold bg-emerald-950/60 border border-emerald-800 px-2 py-0.5 rounded text-[11px]">
+                          +{sc.delta} units returned to stock
+                        </span>
+                      ) : sc.delta < 0 ? (
+                        <span className="text-amber-400 font-bold bg-amber-950/60 border border-amber-800 px-2 py-0.5 rounded text-[11px]">
+                          {sc.delta} units deducted from stock
+                        </span>
+                      ) : (
+                        <span className="text-slate-500 text-[10px]">
+                          Qty unchanged ({sc.editedQty})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           </div>
@@ -687,7 +730,6 @@ export default function EditBillModal({
               className="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-teal-500"
             />
           </div>
-
         </div>
 
         {/* Footer Actions */}
@@ -702,14 +744,14 @@ export default function EditBillModal({
 
           <button
             type="button"
+            disabled={isVoided || isSaving}
             onClick={handleSaveBill}
-            className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-950 flex items-center gap-1.5 transition border border-emerald-400/30"
+            className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-emerald-950 flex items-center gap-1.5 transition border border-emerald-400/30 disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            <span>Save Corrected Bill & Update Stock</span>
+            <span>{isSaving ? 'Saving...' : 'Save Corrected Bill & Update Stock'}</span>
           </button>
         </div>
-
       </div>
     </div>
   );

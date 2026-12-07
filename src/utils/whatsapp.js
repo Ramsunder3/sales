@@ -1,3 +1,5 @@
+import { formatDateOnly, formatTimeOnly, getWeekday, toSaleDate } from './dateUtils';
+
 export const formatWhatsAppPhone = (phone) => {
   if (!phone) return '';
   const cleaned = phone.replace(/\D/g, '');
@@ -8,18 +10,23 @@ export const formatWhatsAppPhone = (phone) => {
 };
 
 export const generateWhatsAppBillMessage = (bill, stallInfo) => {
-  const dateStr = new Date(bill.dateTime).toLocaleDateString('en-IN');
-  const timeStr = new Date(bill.dateTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+  const createdAt = bill.createdAt || bill.dateTime;
+  const saleDate = bill.saleDate || toSaleDate(createdAt);
+  const weekday = bill.weekday || getWeekday(saleDate);
+  const dateStr = `${formatDateOnly(saleDate)} (${weekday})`;
+  const timeStr = formatTimeOnly(createdAt);
 
+  const stallHeading = (stallInfo?.stallName || 'KRL CONSOLIDATES').toUpperCase();
   const eventHeading = stallInfo?.eventTitle || 'Nanma Onanilavu - 2026';
-  const venueHeading = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet (15-11-2026)';
+  const venueHeading = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet';
+  const footerNote = stallInfo?.footerNote || 'Thank you! Visit again.';
 
-  let text = `🧾 *KRL CONSOLIDATES - ${eventHeading.toUpperCase()}*\n`;
+  let text = `🧾 *${stallHeading} - ${eventHeading.toUpperCase()}*\n`;
   text += `📍 *${venueHeading}*\n`;
   text += `*Stall Sales Receipt*\n`;
   text += `------------------------------------\n`;
   text += `*Bill No:* ${bill.billNo}\n`;
-  text += `*Date:* ${dateStr} ${timeStr}\n`;
+  text += `*Date:* ${dateStr} · ${timeStr}\n`;
   text += `*Payment Mode:* ${bill.paymentMode}\n`;
 
   if (bill.customerName) {
@@ -29,7 +36,7 @@ export const generateWhatsAppBillMessage = (bill, stallInfo) => {
   text += `------------------------------------\n`;
   text += `*ITEMS PURCHASED:*\n`;
 
-  bill.items.forEach((item) => {
+  (bill.items || []).forEach((item) => {
     text += `• ${item.name} (${item.weight}) x${item.qty} = ₹${item.amount}\n`;
   });
 
@@ -42,7 +49,7 @@ export const generateWhatsAppBillMessage = (bill, stallInfo) => {
 
   text += `*GRAND TOTAL: ₹${bill.grandTotal}*\n`;
   text += `------------------------------------\n`;
-  text += `Thank you! Visit again. 🙏`;
+  text += `${footerNote} 🙏`;
 
   return text;
 };
@@ -62,12 +69,10 @@ export const sendWhatsAppBill = (bill, stallInfo, customPhone) => {
 
   let url = '';
   if (isMobileDevice()) {
-    // Mobile devices open the native WhatsApp mobile app smoothly
     url = formattedPhone
       ? `https://api.whatsapp.com/send?phone=${formattedPhone}&text=${encodedText}`
       : `https://api.whatsapp.com/send?text=${encodedText}`;
   } else {
-    // Desktop PCs open WhatsApp Web directly in the browser (bypasses Windows desktop app issues)
     url = formattedPhone
       ? `https://web.whatsapp.com/send?phone=${formattedPhone}&text=${encodedText}`
       : `https://web.whatsapp.com/send?text=${encodedText}`;

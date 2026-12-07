@@ -1,65 +1,90 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { sendWhatsAppBill, isMobileDevice } from './whatsapp';
+import { formatDateOnly, formatTimeOnly, getWeekday, toSaleDate } from './dateUtils';
 
-export const buildBillPDFDoc = (bill, stallInfo) => {
+/**
+ * Dynamically load jsPDF & jspdf-autotable only when generating/exporting PDFs
+ * so the main bundle stays lean.
+ */
+const loadPdfLibs = async () => {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable')
+  ]);
+  return { jsPDF, autoTable };
+};
+
+export const buildBillPDFDoc = async (bill, stallInfo = {}) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
+
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
-    format: [80, 200] // 80mm roll width
+    format: [80, 200]
   });
 
-  const primaryColor = [15, 118, 110]; // #0f766e teal
+  const primaryColor = [15, 118, 110];
   let yPos = 8;
+
+  const stallHeading = (stallInfo?.stallName || 'KRL CONSOLIDATES').toUpperCase();
+  const eventTitle = stallInfo?.eventTitle || 'Nanma Onanilavu - 2026';
+  const locationLine = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet';
+  const footerNote = stallInfo?.footerNote || 'Thank you! Visit again.';
+
+  const createdAt = bill.createdAt || bill.dateTime;
+  const saleDate = bill.saleDate || toSaleDate(createdAt);
+  const weekday = bill.weekday || getWeekday(saleDate);
 
   // Header
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(...primaryColor);
-  doc.text('KRL CONSOLIDATES', 40, yPos, { align: 'center' });
+  doc.text(stallHeading, 40, yPos, { align: 'center', maxWidth: 72 });
   yPos += 4.5;
 
   doc.setFontSize(8.5);
   doc.setTextColor(50, 50, 50);
-  doc.text('Nanma Onanilavu - 2026', 40, yPos, { align: 'center' });
+  doc.text(eventTitle, 40, yPos, { align: 'center', maxWidth: 72 });
   yPos += 4;
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text('Vyapari Bhavan, Muvarasanpet • 15-11-2026', 40, yPos, { align: 'center' });
+  doc.text(locationLine, 40, yPos, { align: 'center', maxWidth: 72 });
   yPos += 4;
 
-  // Divider line
   doc.setDrawColor(200, 200, 200);
   doc.setLineWidth(0.3);
   doc.line(4, yPos, 76, yPos);
   yPos += 4;
 
-  // Bill Metadata
+  // Bill Metadata with explicit Date + Weekday
   doc.setFontSize(7.5);
   doc.setFont('helvetica', 'bold');
   doc.text(`Bill No: ${bill.billNo}`, 5, yPos);
   doc.setFont('helvetica', 'normal');
-  doc.text(`Date: ${new Date(bill.dateTime).toLocaleDateString('en-IN')}`, 45, yPos);
+  doc.text(`${formatDateOnly(saleDate)}`, 75, yPos, { align: 'right' });
   yPos += 3.5;
 
-  doc.text(`Time: ${new Date(bill.dateTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`, 5, yPos);
+  doc.text(`Day: ${weekday} • ${formatTimeOnly(createdAt)}`, 5, yPos);
   doc.setFont('helvetica', 'bold');
-  doc.text(`Mode: ${bill.paymentMode}`, 45, yPos);
+  doc.text(`Mode: ${bill.paymentMode}`, 75, yPos, { align: 'right' });
   yPos += 3.5;
 
   if (bill.customerName) {
     doc.setFont('helvetica', 'normal');
-    doc.text(`Cust: ${bill.customerName} ${bill.customerPhone ? '(' + bill.customerPhone + ')' : ''}`, 5, yPos);
+    doc.text(
+      `Cust: ${bill.customerName} ${bill.customerPhone ? `(${bill.customerPhone})` : ''}`,
+      5,
+      yPos
+    );
     yPos += 3.5;
   }
 
   yPos += 1;
 
   // Items Table
-  const tableData = bill.items.map(item => [
+  const tableData = (bill.items || []).map((item) => [
     `${item.name}\n(${item.weight})`,
-    item.qty.toString(),
+    String(item.qty),
     `₹${item.rate}`,
     `₹${item.amount}`
   ]);
@@ -94,8 +119,14 @@ export const buildBillPDFDoc = (bill, stallInfo) => {
   doc.line(4, finalY, 76, finalY);
   let summaryY = finalY + 4;
 
-  const calcSubtotal = bill.subtotal || bill.items.reduce((sum, i) => sum + (i.rate * i.qty), 0);
-  const roundingAmount = bill.discount !== undefined ? bill.discount : (calcSubtotal - bill.grandTotal);
+  const calcSubtotal =
+    bill.subtotal || (bill.items || []).reduce((sum, i) => sum + i.rate * i.qty, 0);
+  const discountAmt =
+    bill.extraDiscount !== undefined
+      ? bill.extraDiscount
+      : bill.discount !== undefined
+      ? bill.discount
+      : calcSubtotal - bill.grandTotal;
 
   if (calcSubtotal !== bill.grandTotal) {
     doc.setFont('helvetica', 'normal');
@@ -105,7 +136,7 @@ export const buildBillPDFDoc = (bill, stallInfo) => {
     summaryY += 3.5;
 
     doc.text('Discount:', 45, summaryY);
-    doc.text(`-₹${roundingAmount}`, 74, summaryY, { align: 'right' });
+    doc.text(`-₹${discountAmt}`, 74, summaryY, { align: 'right' });
     summaryY += 3.5;
   }
 
@@ -123,28 +154,27 @@ export const buildBillPDFDoc = (bill, stallInfo) => {
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(7);
   doc.setTextColor(100, 100, 100);
-  doc.text('Thank you! Visit again.', 40, summaryY, { align: 'center' });
+  doc.text(footerNote, 40, summaryY, { align: 'center', maxWidth: 72 });
 
   return doc;
 };
 
-export const generateBillPDF = (bill, stallInfo) => {
-  const doc = buildBillPDFDoc(bill, stallInfo);
-  doc.save(`${bill.billNo}_KRLConsloidates_Receipt.pdf`);
+export const generateBillPDF = async (bill, stallInfo) => {
+  const doc = await buildBillPDFDoc(bill, stallInfo);
+  doc.save(`${bill.billNo}_KRLConsolidates_Receipt.pdf`);
 };
 
 export const shareBillPDFToCustomer = async (bill, stallInfo, customPhone) => {
-  const doc = buildBillPDFDoc(bill, stallInfo);
+  const doc = await buildBillPDFDoc(bill, stallInfo);
   const pdfBlob = doc.output('blob');
   const fileName = `${bill.billNo}_KRLConsolidates_Receipt.pdf`;
   const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
-  // Use Native Web Share API if supported on mobile devices (allows direct PDF file attachment to WhatsApp app)
   if (isMobileDevice() && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
-        title: `KRL Consolidates Bill ${bill.billNo}`,
-        text: `Here is your receipt for Bill #${bill.billNo} from KRL Consolidates (Nanma Onanilavu - 2026, Vyapari Bhavan Muvarasanpet - 15-11-2026). Total: ₹${bill.grandTotal}`,
+        title: `${stallInfo?.stallName || 'KRL Consolidates'} Bill ${bill.billNo}`,
+        text: `Receipt for Bill #${bill.billNo} (${formatDateOnly(bill.saleDate || bill.createdAt || bill.dateTime)}). Total: ₹${bill.grandTotal}`,
         files: [file]
       });
       return;
@@ -157,7 +187,52 @@ export const shareBillPDFToCustomer = async (bill, stallInfo, customPhone) => {
     }
   }
 
-  // PC / WhatsApp Web Flow: Automatically download PDF receipt + open WhatsApp Web chat
   doc.save(fileName);
   sendWhatsAppBill(bill, stallInfo, customPhone);
+};
+
+/**
+ * Export a tabular Sales History PDF report for a filtered bill range.
+ */
+export const exportSalesHistoryPDF = async (bills = [], stallInfo = {}, label = 'All Dates') => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(15, 118, 110);
+  doc.text(`${stallInfo?.stallName || 'KRL Consolidates'} — Sales History Report`, 14, 14);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(80, 80, 80);
+  doc.text(`Range: ${label} • Generated: ${formatDateOnly(new Date())} (${getWeekday(new Date())})`, 14, 20);
+
+  const rows = bills.map((b) => {
+    const createdAt = b.createdAt || b.dateTime;
+    const saleDate = b.saleDate || toSaleDate(createdAt);
+    const weekday = b.weekday || getWeekday(saleDate);
+    const units = (b.items || []).reduce((s, i) => s + (parseInt(i.qty, 10) || 0), 0);
+    return [
+      b.billNo,
+      saleDate,
+      weekday,
+      formatTimeOnly(createdAt),
+      b.customerName || 'Walk-in',
+      b.paymentMode || 'Cash',
+      String(units),
+      `₹${b.grandTotal}`,
+      b.status === 'void' ? 'VOID' : b.isEdited ? 'EDITED' : 'ACTIVE'
+    ];
+  });
+
+  autoTable(doc, {
+    startY: 25,
+    head: [['Bill No', 'Date', 'Day', 'Time', 'Customer', 'Mode', 'Units', 'Total', 'Status']],
+    body: rows,
+    styles: { fontSize: 8, cellPadding: 2 },
+    headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255] }
+  });
+
+  doc.save(`KRLConsolidates_SalesHistory_${toSaleDate(new Date())}.pdf`);
 };

@@ -1,64 +1,106 @@
+import { toSaleDate, getWeekday, formatTimeOnly } from './dateUtils';
+
 export const exportToCSV = (filename, rows) => {
-  const csvContent = 'data:text/csv;charset=utf-8,' 
-    + rows.map(e => e.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
-  
-  const encodedUri = encodeURI(csvContent);
+  const csvContent =
+    rows.map((e) => e.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.setAttribute('href', encodedUri);
+  link.setAttribute('href', url);
   link.setAttribute('download', filename);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 };
 
 export const exportProductsCSV = (products) => {
-  const headers = ['Sr No', 'Product Name', 'Brand', 'Weight', 'MRP (₹)', 'Opening Qty', 'Sold Yesterday', 'Current Stock', 'Status'];
-  const dataRows = products.map(p => [
+  const headers = [
+    'Sr No',
+    'Product Name',
+    'Brand',
+    'Weight',
+    'MRP (₹)',
+    'Opening Qty',
+    'Prior Adjustment Qty',
+    'Current Stock',
+    'Status'
+  ];
+  const dataRows = products.map((p) => [
     p.srNo,
     p.name,
     p.brand,
     p.weight,
     p.mrp,
     p.openingQty,
-    p.alreadySoldYesterday,
+    p.alreadySoldYesterday || 0,
     p.currentStock,
-    p.needsQtySetup || p.needsPriceSetup ? 'Pending Admin Review' : p.currentStock <= 0 ? 'Out of Stock' : p.currentStock <= 5 ? 'Low Stock' : 'In Stock'
+    p.needsQtySetup || p.needsPriceSetup
+      ? 'Pending Admin Review'
+      : p.currentStock <= 0
+      ? 'Out of Stock'
+      : p.currentStock <= 5
+      ? 'Low Stock'
+      : 'In Stock'
   ]);
 
-  const timestamp = new Date().toISOString().slice(0, 10);
+  const timestamp = toSaleDate(new Date());
   exportToCSV(`KRLConsolidates_Inventory_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
-export const exportBillsCSV = (bills) => {
-  const headers = ['Bill No', 'Date', 'Time', 'Customer Name', 'Customer Phone', 'Payment Mode', 'Items Count', 'Items Detail', 'Subtotal (₹)', 'Discount (₹)', 'Grand Total (₹)', 'Status'];
-  
-  const dataRows = bills.map(b => {
-    const d = new Date(b.dateTime);
-    const dateStr = d.toLocaleDateString('en-IN');
-    const timeStr = d.toLocaleTimeString('en-IN');
-    const itemsDetailStr = b.items.map(i => `${i.name} (${i.weight}) x${i.qty} @ ₹${i.rate}`).join(' | ');
+export const exportBillsCSV = (bills, filenamePrefix = 'KRLConsolidates_SalesLog') => {
+  const headers = [
+    'Bill No',
+    'Date',
+    'Day',
+    'Time',
+    'Customer Name',
+    'Customer Phone',
+    'Payment Mode',
+    'Items Count',
+    'Items Detail',
+    'Subtotal (₹)',
+    'Discount (₹)',
+    'Grand Total (₹)',
+    'Status',
+    'Edited'
+  ];
+
+  const dataRows = bills.map((b) => {
+    const createdAt = b.createdAt || b.dateTime;
+    const saleDate = b.saleDate || toSaleDate(createdAt);
+    const weekday = b.weekday || getWeekday(saleDate);
+    const timeStr = formatTimeOnly(createdAt);
+    const itemsDetailStr = (b.items || [])
+      .map((i) => `${i.name} (${i.weight}) x${i.qty} @ ₹${i.rate}`)
+      .join(' | ');
+    const subtotal = b.subtotal ?? (b.grandTotal || 0) + (b.extraDiscount ?? b.discount ?? 0);
+    const discount = b.extraDiscount ?? b.discount ?? Math.max(0, subtotal - (b.grandTotal || 0));
 
     return [
       b.billNo,
-      dateStr,
+      saleDate,
+      weekday,
       timeStr,
-      b.customerName || 'N/A',
-      b.customerPhone || 'N/A',
-      b.paymentMode,
-      b.items.reduce((acc, curr) => acc + curr.qty, 0),
+      b.customerName || 'Walk-in',
+      b.customerPhone || '',
+      b.paymentMode || 'Cash',
+      (b.items || []).reduce((acc, curr) => acc + (parseInt(curr.qty, 10) || 0), 0),
       itemsDetailStr,
-      b.subtotal || b.grandTotal + (b.discount || 0),
-      b.discount || 0,
-      b.grandTotal,
-      b.status || 'Active'
+      subtotal,
+      discount,
+      b.grandTotal || 0,
+      b.status || 'active',
+      b.isEdited ? 'Yes' : 'No'
     ];
   });
 
-  const timestamp = new Date().toISOString().slice(0, 10);
-  exportToCSV(`KRLConsolidates_SalesLog_${timestamp}.csv`, [headers, ...dataRows]);
+  const timestamp = toSaleDate(new Date());
+  exportToCSV(`${filenamePrefix}_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
-export const exportItemSalesCSV = (analyzedItems, dateRange = 'All Time') => {
+export const exportItemSalesCSV = (analyzedItems, dateRangeLabel = 'All_Dates') => {
   const headers = [
     'Sr No',
     'Product Name',
@@ -68,59 +110,58 @@ export const exportItemSalesCSV = (analyzedItems, dateRange = 'All Time') => {
     'Opening Qty',
     'Units Sold From Bills',
     'Total Sold Qty',
-    'Total Revenue (₹)',
+    'Net Revenue (₹)',
     'Bill Count',
     'Avg Qty / Bill',
     'Cash Sold (₹)',
     'UPI Sold (₹)',
     'Card Sold (₹)',
-    'Last Sold Time',
+    'Last Sold Date',
+    'Last Sold Day',
     'Last Sold Bill No',
     'Current Stock',
     'Sales Status'
   ];
 
-  const dataRows = analyzedItems.map(item => [
-    item.srNo,
-    item.name,
-    item.brand,
-    item.weight,
-    item.mrp,
-    item.openingQty,
-    item.billsSoldQty,
-    item.totalSoldQty,
-    item.totalRevenue,
-    item.billCount,
-    item.avgQtyPerOrder,
-    item.paymentSplit?.Cash?.amount || 0,
-    item.paymentSplit?.UPI?.amount || 0,
-    item.paymentSplit?.Card?.amount || 0,
-    item.lastSoldDateTime ? new Date(item.lastSoldDateTime).toLocaleString('en-IN') : 'None',
-    item.lastSoldBillNo || 'N/A',
-    item.currentStock,
-    item.salesStatus
-  ]);
+  const dataRows = analyzedItems.map((item) => {
+    const lastSaleDate = item.lastSoldDateTime ? toSaleDate(item.lastSoldDateTime) : 'None';
+    const lastWeekday = item.lastSoldDateTime ? getWeekday(lastSaleDate) : 'None';
 
-  const timestamp = new Date().toISOString().slice(0, 10);
-  exportToCSV(`KRLConsolidates_ItemSales_${dateRange}_${timestamp}.csv`, [headers, ...dataRows]);
+    return [
+      item.srNo,
+      item.name,
+      item.brand,
+      item.weight,
+      item.mrp,
+      item.openingQty,
+      item.billsSoldQty,
+      item.totalSoldQty,
+      item.totalRevenue,
+      item.billCount,
+      item.avgQtyPerOrder,
+      item.paymentSplit?.Cash?.amount || 0,
+      item.paymentSplit?.UPI?.amount || 0,
+      item.paymentSplit?.Card?.amount || 0,
+      lastSaleDate,
+      lastWeekday,
+      item.lastSoldBillNo || 'N/A',
+      item.currentStock,
+      item.salesStatus
+    ];
+  });
+
+  const timestamp = toSaleDate(new Date());
+  exportToCSV(`KRLConsolidates_ItemSales_${dateRangeLabel}_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
-export const exportFullBackupJSON = (products, bills, stallInfo) => {
-  const backupData = {
-    app: 'KRL Consolidates - Nanma Onanilavu - 2026 (15-11-2026) Billing App',
-    version: '1.0',
-    exportedAt: new Date().toISOString(),
-    products,
-    bills,
-    stallInfo
-  };
-
-  const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupData, null, 2));
+export const downloadJSONFile = (filename, data) => {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.setAttribute('href', dataStr);
-  link.setAttribute('download', `KRLConsolidates_FullBackup_${new Date().toISOString().slice(0, 10)}.json`);
+  link.setAttribute('href', url);
+  link.setAttribute('download', filename);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 };
-

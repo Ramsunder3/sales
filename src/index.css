@@ -144,6 +144,17 @@ body {
   letter-spacing: 0.02em;
 }
 
+.badge-blue {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  padding: 3px 9px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
 /* Thermal receipt print layout styling */
 @media print {
   body * {

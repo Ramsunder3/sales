@@ -1,73 +1,65 @@
 /**
  * itemSalesAnalyzer.js
- * Analyzes previous bills to compute live item-by-item sales metrics,
- * revenue, order frequency, stock depletion, and transaction logs.
+ * Analyzes bills to compute live item-by-item sales metrics, apportioned net revenue,
+ * order frequency, date-by-date breakdowns, stock depletion, and live transaction feeds.
  */
 
-// Helper to normalize strings for robust matching
-export const normalizeStr = (str) => (str || '').trim().toUpperCase();
+import { toSaleDate, getWeekday, formatBillTimestamp } from './dateUtils';
+import { findMatchingProduct, normalizeStr } from './stockMath';
+
+export { normalizeStr, findMatchingProduct };
 
 /**
- * Robustly match a bill line-item against the catalog of products.
+ * Filter bills by canonical saleDate ('all', specific 'YYYY-MM-DD', or range) and weekday.
  */
-export const findMatchingProduct = (products, billItem) => {
-  if (!products || !billItem) return null;
-
-  return products.find(p => {
-    // 1. Direct ID match
-    if (p.id && billItem.productId && p.id === billItem.productId) return true;
-    
-    // 2. Serial number match
-    if (p.srNo !== undefined && billItem.productId !== undefined && String(p.srNo) === String(billItem.productId)) return true;
-
-    // 3. Exact Name + Weight match
-    const nameMatch = normalizeStr(p.name) === normalizeStr(billItem.name);
-    const weightMatch = normalizeStr(p.weight) === normalizeStr(billItem.weight);
-    if (nameMatch && weightMatch) return true;
-
-    // 4. Name match fallback (if weight missing or identical)
-    if (nameMatch && (!billItem.weight || !p.weight)) return true;
-
-    return false;
-  });
-};
-
-/**
- * Filter bills according to a date range.
- */
-export const filterBillsByDate = (bills, dateRange = 'all', customDate = null) => {
+export const filterBillsByDate = (
+  bills,
+  dateRange = 'all',
+  customDateOrRange = null,
+  weekdayFilter = 'all'
+) => {
   if (!bills || !Array.isArray(bills)) return [];
 
-  const now = new Date();
-  const todayStr = now.toDateString();
-  const yesterdayStr = new Date(Date.now() - 86400000).toDateString();
+  return bills.filter((b) => {
+    const billSaleDate = b.saleDate || toSaleDate(b.createdAt || b.dateTime);
+    const billWeekday = b.weekday || getWeekday(billSaleDate);
 
-  return bills.filter(b => {
-    if (!b.dateTime) return true;
-    const billDate = new Date(b.dateTime);
-    const billDateStr = billDate.toDateString();
+    if (weekdayFilter && weekdayFilter !== 'all' && billWeekday !== weekdayFilter) {
+      return false;
+    }
 
-    if (dateRange === 'today') {
-      return billDateStr === todayStr;
+    if (!dateRange || dateRange === 'all') {
+      return true;
     }
-    if (dateRange === 'yesterday') {
-      return billDateStr === yesterdayStr;
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateRange)) {
+      return billSaleDate === dateRange;
     }
-    if (dateRange === 'custom' && customDate) {
-      const customDateStr = new Date(customDate).toDateString();
-      return billDateStr === customDateStr;
+
+    if (dateRange === 'range' && customDateOrRange) {
+      const { from, to } = customDateOrRange;
+      if (from && billSaleDate < from) return false;
+      if (to && billSaleDate > to) return false;
+      return true;
     }
+
+    if (dateRange === 'custom' && customDateOrRange) {
+      return billSaleDate === toSaleDate(customDateOrRange);
+    }
+
     return true;
   });
 };
 
 /**
- * Main analyzer function: extracts live item sales metrics by scanning all previous bills.
+ * Main analyzer function: extracts live item sales metrics by scanning active bills.
+ * Uses apportioned `netAmount` when available so sum of item revenues matches `grandTotal`.
  */
 export const analyzeItemSales = (bills = [], products = [], options = {}) => {
   const {
     dateRange = 'all',
     customDate = null,
+    weekdayFilter = 'all',
     includeVoid = false,
     searchQuery = '',
     selectedCategory = 'All',
@@ -75,16 +67,17 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
     sortBy = 'qty_desc'
   } = options;
 
-  // Filter bills by void status and date
-  const candidateBills = bills.filter(b => includeVoid ? true : b.status !== 'void');
-  const activeBills = filterBillsByDate(candidateBills, dateRange, customDate);
+  const candidateBills = bills.filter((b) => (includeVoid ? true : b.status !== 'void'));
+  const activeBills = filterBillsByDate(candidateBills, dateRange, customDate, weekdayFilter);
 
-  // Map to hold aggregated metrics keyed by product ID (or generated key)
+  const isSpecificDate = /^\d{4}-\d{2}-\d{2}$/.test(dateRange);
   const itemMap = new Map();
 
-  // 1. Initialize map with existing products from catalog
-  products.forEach(p => {
+  // 1. Initialize map with existing catalog products
+  products.forEach((p) => {
     const key = p.id || `PROD-${p.srNo}`;
+    const legacyPrior = dateRange === 'all' ? parseInt(p.alreadySoldYesterday, 10) || 0 : 0;
+
     itemMap.set(key, {
       id: p.id || key,
       srNo: p.srNo || 0,
@@ -94,20 +87,21 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
       mrp: parseFloat(p.mrp) || 0,
       openingQty: parseInt(p.openingQty, 10) || 0,
       alreadySoldYesterday: parseInt(p.alreadySoldYesterday, 10) || 0,
+      soldPriorDatesQty: 0,
       currentStock: parseInt(p.currentStock, 10) || 0,
       needsQtySetup: !!p.needsQtySetup,
       needsPriceSetup: !!p.needsPriceSetup,
-      
-      // Metrics to compute from bills
+
       billsSoldQty: 0,
-      totalSoldQty: dateRange === 'all' || dateRange === 'yesterday' ? (parseInt(p.alreadySoldYesterday, 10) || 0) : 0,
+      totalSoldQty: legacyPrior,
       billsRevenue: 0,
-      totalRevenue: dateRange === 'all' || dateRange === 'yesterday' ? ((parseInt(p.alreadySoldYesterday, 10) || 0) * (parseFloat(p.mrp) || 0)) : 0,
+      totalRevenue: legacyPrior * (parseFloat(p.mrp) || 0),
       billCount: 0,
       lastSoldDateTime: null,
       lastSoldBillNo: null,
       lastCustomer: null,
       billsHistory: [],
+      salesByDateMap: new Map(),
       paymentSplit: {
         Cash: { qty: 0, amount: 0 },
         UPI: { qty: 0, amount: 0 },
@@ -118,22 +112,46 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
     });
   });
 
-  // 2. Iterate through all active bills and analyze each sold item
-  activeBills.forEach(bill => {
+  // Derive units sold on prior dates when inspecting a specific saleDate
+  if (isSpecificDate) {
+    candidateBills.forEach((bill) => {
+      const billSaleDate = bill.saleDate || toSaleDate(bill.createdAt || bill.dateTime);
+      if (billSaleDate >= dateRange || !Array.isArray(bill.items)) return;
+      bill.items.forEach((lineItem) => {
+        const matched = findMatchingProduct(products, lineItem);
+        const key = matched ? matched.id || `PROD-${matched.srNo}` : null;
+        if (key && itemMap.has(key)) {
+          itemMap.get(key).soldPriorDatesQty += parseInt(lineItem.qty, 10) || 0;
+        }
+      });
+    });
+  }
+
+  // 2. Iterate through filtered active bills
+  activeBills.forEach((bill) => {
     if (!bill.items || !Array.isArray(bill.items)) return;
 
-    bill.items.forEach(lineItem => {
+    const billCreatedAt = bill.createdAt || bill.dateTime;
+    const billSaleDate = bill.saleDate || toSaleDate(billCreatedAt);
+    const billWeekday = bill.weekday || getWeekday(billSaleDate);
+
+    bill.items.forEach((lineItem) => {
       const qty = parseInt(lineItem.qty, 10) || 0;
       const rate = parseFloat(lineItem.rate) || 0;
-      const amount = parseFloat(lineItem.amount) || (qty * rate);
+      const grossAmount =
+        lineItem.amount !== undefined && lineItem.amount !== null
+          ? Number(lineItem.amount)
+          : qty * rate;
+      const netAmount =
+        lineItem.netAmount !== undefined && lineItem.netAmount !== null
+          ? Number(lineItem.netAmount)
+          : grossAmount;
       const paymentMode = bill.paymentMode || 'Cash';
 
-      // Find matching product in catalog
       const matched = findMatchingProduct(products, lineItem);
-      let itemKey = matched ? (matched.id || `PROD-${matched.srNo}`) : null;
+      let itemKey = matched ? matched.id || `PROD-${matched.srNo}` : null;
 
       if (!itemKey) {
-        // Line item exists in previous bills but not in active catalog
         itemKey = `EXTRA-${normalizeStr(lineItem.name)}-${normalizeStr(lineItem.weight)}`;
         if (!itemMap.has(itemKey)) {
           itemMap.set(itemKey, {
@@ -145,6 +163,7 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
             mrp: rate,
             openingQty: 0,
             alreadySoldYesterday: 0,
+            soldPriorDatesQty: 0,
             currentStock: 0,
             needsQtySetup: false,
             needsPriceSetup: false,
@@ -157,6 +176,7 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
             lastSoldBillNo: null,
             lastCustomer: null,
             billsHistory: [],
+            salesByDateMap: new Map(),
             paymentSplit: {
               Cash: { qty: 0, amount: 0 },
               UPI: { qty: 0, amount: 0 },
@@ -172,39 +192,54 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
       if (itemStats) {
         itemStats.billsSoldQty += qty;
         itemStats.totalSoldQty += qty;
-        itemStats.billsRevenue += amount;
-        itemStats.totalRevenue += amount;
+        itemStats.billsRevenue += netAmount;
+        itemStats.totalRevenue += netAmount;
         itemStats.billCount += 1;
 
-        // Track last sale time
-        if (!itemStats.lastSoldDateTime || new Date(bill.dateTime) > new Date(itemStats.lastSoldDateTime)) {
-          itemStats.lastSoldDateTime = bill.dateTime;
+        if (
+          !itemStats.lastSoldDateTime ||
+          new Date(billCreatedAt) > new Date(itemStats.lastSoldDateTime)
+        ) {
+          itemStats.lastSoldDateTime = billCreatedAt;
           itemStats.lastSoldBillNo = bill.billNo;
           itemStats.lastCustomer = bill.customerName || bill.customerPhone || null;
         }
 
-        // Add to bills history list
+        const dateEntry = itemStats.salesByDateMap.get(billSaleDate) || {
+          saleDate: billSaleDate,
+          weekday: billWeekday,
+          qty: 0,
+          revenue: 0,
+          billCount: 0
+        };
+        dateEntry.qty += qty;
+        dateEntry.revenue += netAmount;
+        dateEntry.billCount += 1;
+        itemStats.salesByDateMap.set(billSaleDate, dateEntry);
+
         itemStats.billsHistory.push({
+          billId: bill.id,
           billNo: bill.billNo,
-          dateTime: bill.dateTime,
+          dateTime: billCreatedAt,
+          saleDate: billSaleDate,
+          weekday: billWeekday,
           customerName: bill.customerName || 'Walk-in Customer',
           customerPhone: bill.customerPhone || '',
-          paymentMode: bill.paymentMode || 'Cash',
+          paymentMode,
           qty,
           rate,
-          amount,
+          amount: grossAmount,
+          netAmount,
           billGrandTotal: bill.grandTotal,
           billStatus: bill.status || 'active'
         });
 
-        // Payment mode breakdown
         const safeMode = ['Cash', 'UPI', 'Card'].includes(paymentMode) ? paymentMode : 'Cash';
         itemStats.paymentSplit[safeMode].qty += qty;
-        itemStats.paymentSplit[safeMode].amount += amount;
+        itemStats.paymentSplit[safeMode].amount += netAmount;
 
-        // Hourly distribution
-        if (bill.dateTime) {
-          const hour = new Date(bill.dateTime).getHours();
+        if (billCreatedAt) {
+          const hour = new Date(billCreatedAt).getHours();
           const hourKey = `${String(hour).padStart(2, '0')}:00`;
           itemStats.hourlySales[hourKey] = (itemStats.hourlySales[hourKey] || 0) + qty;
         }
@@ -213,14 +248,17 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
   });
 
   // 3. Process computed fields & depletion rates
-  let itemsList = Array.from(itemMap.values()).map(item => {
-    // Sort bills history descending by date
+  let itemsList = Array.from(itemMap.values()).map((item) => {
     item.billsHistory.sort((a, b) => new Date(b.dateTime) - new Date(a.dateTime));
 
-    const opening = item.openingQty || (item.totalSoldQty + item.currentStock) || 0;
-    const depletionPercent = opening > 0 ? Math.min(100, Math.round((item.totalSoldQty / opening) * 100)) : 0;
-    
-    // Determine sales velocity status
+    const salesByDate = Array.from(item.salesByDateMap.values()).sort((a, b) =>
+      b.saleDate.localeCompare(a.saleDate)
+    );
+
+    const opening = item.openingQty || item.totalSoldQty + item.currentStock || 0;
+    const depletionPercent =
+      opening > 0 ? Math.min(100, Math.round((item.totalSoldQty / opening) * 100)) : 0;
+
     let salesStatus = 'no_sales';
     if (item.currentStock <= 0 && item.isFromCatalog) {
       salesStatus = 'out_of_stock';
@@ -232,8 +270,13 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
       salesStatus = 'active';
     }
 
+    const { salesByDateMap: _discarded, ...rest } = item;
+
     return {
-      ...item,
+      ...rest,
+      totalRevenue: Number(item.totalRevenue.toFixed(2)),
+      billsRevenue: Number(item.billsRevenue.toFixed(2)),
+      salesByDate,
       effectiveOpening: opening,
       depletionPercent,
       salesStatus,
@@ -243,11 +286,11 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
 
   // 4. Filtering
   if (selectedCategory && selectedCategory !== 'All') {
-    itemsList = itemsList.filter(item => item.brand === selectedCategory);
+    itemsList = itemsList.filter((item) => item.brand === selectedCategory);
   }
 
   if (salesStatusFilter && salesStatusFilter !== 'all') {
-    itemsList = itemsList.filter(item => {
+    itemsList = itemsList.filter((item) => {
       if (salesStatusFilter === 'sold') return item.totalSoldQty > 0;
       if (salesStatusFilter === 'unsold') return item.totalSoldQty === 0;
       if (salesStatusFilter === 'fast') return item.salesStatus === 'fast_selling';
@@ -259,12 +302,13 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
 
   if (searchQuery && searchQuery.trim()) {
     const q = searchQuery.toLowerCase().trim();
-    itemsList = itemsList.filter(item => 
-      item.name.toLowerCase().includes(q) ||
-      item.brand.toLowerCase().includes(q) ||
-      item.weight.toLowerCase().includes(q) ||
-      String(item.srNo) === q ||
-      (item.lastSoldBillNo && item.lastSoldBillNo.toLowerCase().includes(q))
+    itemsList = itemsList.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        item.brand.toLowerCase().includes(q) ||
+        item.weight.toLowerCase().includes(q) ||
+        String(item.srNo) === q ||
+        (item.lastSoldBillNo && item.lastSoldBillNo.toLowerCase().includes(q))
     );
   }
 
@@ -300,19 +344,31 @@ export const getLiveItemSalesFeed = (bills = [], limit = 100) => {
   if (!bills || !Array.isArray(bills)) return [];
 
   const feed = [];
-  
-  const activeBills = bills
-    .filter(b => b.status !== 'void')
-    .sort((a, b) => new Date(b.dateTime) - new Date(a.dateTime));
 
-  activeBills.forEach(bill => {
+  const activeBills = bills
+    .filter((b) => b.status !== 'void')
+    .sort((a, b) => new Date(b.createdAt || b.dateTime) - new Date(a.createdAt || a.dateTime));
+
+  activeBills.forEach((bill) => {
     if (!bill.items || !Array.isArray(bill.items)) return;
+    const createdAt = bill.createdAt || bill.dateTime;
+    const saleDate = bill.saleDate || toSaleDate(createdAt);
+    const weekday = bill.weekday || getWeekday(saleDate);
 
     bill.items.forEach((item, itemIdx) => {
+      const qty = parseInt(item.qty, 10) || 0;
+      const rate = parseFloat(item.rate) || 0;
+      const gross =
+        item.amount !== undefined && item.amount !== null ? Number(item.amount) : qty * rate;
+      const net =
+        item.netAmount !== undefined && item.netAmount !== null ? Number(item.netAmount) : gross;
+
       feed.push({
-        id: `${bill.billNo}-${item.productId || itemIdx}-${bill.dateTime}`,
+        id: `${bill.billNo}-${item.productId || itemIdx}-${createdAt}`,
         billNo: bill.billNo,
-        dateTime: bill.dateTime,
+        dateTime: createdAt,
+        saleDate,
+        weekday,
         customerName: bill.customerName || 'Walk-in Customer',
         customerPhone: bill.customerPhone || '',
         paymentMode: bill.paymentMode || 'Cash',
@@ -320,9 +376,9 @@ export const getLiveItemSalesFeed = (bills = [], limit = 100) => {
         name: item.name,
         brand: item.brand,
         weight: item.weight,
-        qty: parseInt(item.qty, 10) || 0,
-        rate: parseFloat(item.rate) || 0,
-        amount: parseFloat(item.amount) || ((parseInt(item.qty, 10) || 0) * (parseFloat(item.rate) || 0))
+        qty,
+        rate,
+        amount: net
       });
     });
   });
@@ -341,7 +397,7 @@ export const getItemSalesSummaryStats = (analyzedItems = [], totalBillsCount = 0
   let lowStockCount = 0;
   let fastMovingCount = 0;
 
-  analyzedItems.forEach(item => {
+  analyzedItems.forEach((item) => {
     totalUnitsSold += item.totalSoldQty;
     totalRevenue += item.totalRevenue;
     if (item.totalSoldQty > 0) productsWithSalesCount += 1;
@@ -351,18 +407,18 @@ export const getItemSalesSummaryStats = (analyzedItems = [], totalBillsCount = 0
   });
 
   const topSellingByQty = [...analyzedItems]
-    .filter(i => i.totalSoldQty > 0)
+    .filter((i) => i.totalSoldQty > 0)
     .sort((a, b) => b.totalSoldQty - a.totalSoldQty)
     .slice(0, 5);
 
   const topSellingByRevenue = [...analyzedItems]
-    .filter(i => i.totalRevenue > 0)
+    .filter((i) => i.totalRevenue > 0)
     .sort((a, b) => b.totalRevenue - a.totalRevenue)
     .slice(0, 5);
 
   return {
     totalUnitsSold,
-    totalRevenue,
+    totalRevenue: Number(totalRevenue.toFixed(2)),
     totalProducts: analyzedItems.length,
     productsWithSalesCount,
     unsoldProductsCount: Math.max(0, analyzedItems.length - productsWithSalesCount),
@@ -376,24 +432,9 @@ export const getItemSalesSummaryStats = (analyzedItems = [], totalBillsCount = 0
 };
 
 /**
- * Format relative time (e.g. 'Just now', '5 mins ago', '10:30 AM')
+ * Format timestamp with explicit date and weekday (never relative "Today/Yesterday").
  */
 export const formatTimeAgo = (isoDate) => {
   if (!isoDate) return 'No sales recorded';
-
-  const date = new Date(isoDate);
-  const now = new Date();
-  const diffSec = Math.floor((now.getTime() - date.getTime()) / 1000);
-
-  if (diffSec < 45) return 'Just now';
-  if (diffSec < 3600) {
-    const mins = Math.floor(diffSec / 60);
-    return `${mins} min${mins > 1 ? 's' : ''} ago`;
-  }
-  
-  if (date.toDateString() === now.toDateString()) {
-    return date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-  }
-
-  return `${date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} ${date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+  return formatBillTimestamp(isoDate);
 };

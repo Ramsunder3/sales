@@ -2,24 +2,34 @@ import React from 'react';
 import { X, Printer, Download, MessageSquare, Share2 } from 'lucide-react';
 import { generateBillPDF, shareBillPDFToCustomer } from '../utils/pdfGenerator';
 import { sendWhatsAppBill } from '../utils/whatsapp';
+import { formatDateOnly, formatTimeOnly, getWeekday, toSaleDate } from '../utils/dateUtils';
 
 export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
   if (!bill) return null;
+
+  const createdAt = bill.createdAt || bill.dateTime;
+  const saleDate = bill.saleDate || toSaleDate(createdAt);
+  const weekday = bill.weekday || getWeekday(saleDate);
+
+  const stallHeading = stallInfo?.stallName || 'KRL CONSOLIDATES';
+  const eventTitle = stallInfo?.eventTitle || 'NANMA ONANILAVU - 2026';
+  const locationLine = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet';
+  const footerNote = stallInfo?.footerNote || 'Thank you! Visit again.';
 
   const handlePrint = () => {
     window.print();
   };
 
-  const handleDownloadPDF = () => {
-    generateBillPDF(bill, stallInfo);
+  const handleDownloadPDF = async () => {
+    await generateBillPDF(bill, stallInfo);
   };
 
   const handleWhatsApp = () => {
     sendWhatsAppBill(bill, stallInfo);
   };
 
-  const handleSharePDF = () => {
-    shareBillPDFToCustomer(bill, stallInfo);
+  const handleSharePDF = async () => {
+    await shareBillPDFToCustomer(bill, stallInfo);
   };
 
   return (
@@ -33,7 +43,7 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
             </div>
             <span>Receipt Preview #{bill.billNo}</span>
           </h3>
-          <button 
+          <button
             onClick={onClose}
             className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-700/60 transition"
           >
@@ -43,28 +53,34 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
 
         {/* Printable Thermal Container */}
         <div className="p-6 overflow-y-auto flex-1 flex justify-center bg-slate-950/90">
-          <div 
-            id="printable-receipt" 
+          <div
+            id="printable-receipt"
             className="bg-white text-black p-5 rounded-lg shadow-2xl w-[280px] font-mono text-xs leading-tight border border-slate-300 relative"
           >
             <div className="text-center font-black text-xs tracking-wide uppercase">
-              KRL CONSOLIDATES
+              {stallHeading}
             </div>
             <div className="text-center font-bold text-[11px] text-slate-800 uppercase">
-              NANMA ONANILAVU - 2026
+              {eventTitle}
             </div>
             <div className="text-center text-[10px] text-slate-600 mb-2">
-              Vyapari Bhavan, Muvarasanpet • 15-11-2026
+              {locationLine}
             </div>
             <div className="border-b border-dashed border-slate-400 my-2" />
 
             <div className="flex justify-between">
-              <span>Bill No: <strong>{bill.billNo}</strong></span>
-              <span>{new Date(bill.dateTime).toLocaleDateString('en-IN')}</span>
+              <span>
+                Bill No: <strong>{bill.billNo}</strong>
+              </span>
+              <span>{formatDateOnly(saleDate)}</span>
             </div>
             <div className="flex justify-between text-[11px] text-slate-600 mb-1">
-              <span>Time: {new Date(bill.dateTime).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
-              <span>Mode: <strong>{bill.paymentMode}</strong></span>
+              <span>
+                {weekday} · {formatTimeOnly(createdAt)}
+              </span>
+              <span>
+                Mode: <strong>{bill.paymentMode}</strong>
+              </span>
             </div>
 
             {bill.customerName && (
@@ -84,7 +100,7 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
             </div>
 
             {/* Item Rows */}
-            {bill.items.map((item, idx) => (
+            {(bill.items || []).map((item, idx) => (
               <div key={idx} className="grid grid-cols-12 py-0.5 border-b border-slate-100">
                 <div className="col-span-6 pr-1 font-semibold">
                   {item.name} <span className="text-[9px] text-slate-600 font-normal">({item.weight})</span>
@@ -98,15 +114,25 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
             <div className="border-b border-dashed border-slate-400 my-2" />
 
             {/* Calculations */}
-            {((bill.subtotal || bill.grandTotal + (bill.discount || 0)) !== bill.grandTotal) && (
+            {(bill.subtotal || bill.grandTotal + (bill.extraDiscount ?? bill.discount ?? 0)) !==
+              bill.grandTotal && (
               <>
                 <div className="flex justify-between text-slate-600">
                   <span>Subtotal:</span>
-                  <span>₹{bill.subtotal || bill.items.reduce((s, i) => s + (i.rate * i.qty), 0)}</span>
+                  <span>
+                    ₹{bill.subtotal || (bill.items || []).reduce((s, i) => s + i.rate * i.qty, 0)}
+                  </span>
                 </div>
                 <div className="flex justify-between text-slate-600">
                   <span>Discount:</span>
-                  <span>-₹{bill.discount !== undefined ? bill.discount : ((bill.subtotal || 0) - bill.grandTotal)}</span>
+                  <span>
+                    -₹
+                    {bill.extraDiscount !== undefined
+                      ? bill.extraDiscount
+                      : bill.discount !== undefined
+                      ? bill.discount
+                      : (bill.subtotal || 0) - bill.grandTotal}
+                  </span>
                 </div>
               </>
             )}
@@ -118,9 +144,7 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
 
             <div className="border-b border-dashed border-slate-400 my-3" />
 
-            <div className="text-center text-[10px] text-slate-500 italic">
-              Thank you! Visit again.
-            </div>
+            <div className="text-center text-[10px] text-slate-500 italic">{footerNote}</div>
           </div>
         </div>
 
@@ -133,7 +157,7 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
             <Share2 className="w-4 h-4 text-emerald-100" />
             <span>Share PDF Receipt to Customer</span>
           </button>
-          
+
           <div className="grid grid-cols-3 gap-2">
             <button
               onClick={handleWhatsApp}
