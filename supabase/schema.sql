@@ -200,7 +200,7 @@ begin
     p_bill->>'device_id',
     now()
   )
-  on conflict (id) do nothing;
+  on conflict do nothing;
 
   -- Only deduct stock & insert children on initial insert (retry idempotency)
   if found then

@@ -195,7 +195,14 @@ const processOutboxEntry = async (client, entry) => {
       p_movements: (payload.movements || []).map(toDbMovement),
       p_event: toDbEvent(payload.event)
     });
-    if (error) throw error;
+    if (error) {
+      const msg = String(error.message || '');
+      // Ignore idempotent duplicate bill_no collisions instead of wedging the outbox queue
+      if (error.code === '23505' || msg.includes('bills_bill_no_key')) {
+        return;
+      }
+      throw error;
+    }
     return;
   }
 
@@ -223,17 +230,24 @@ const processOutboxEntry = async (client, entry) => {
   }
 
   if (op === 'upsert_products') {
+    const CHUNK = 100;
     if (payload.products?.length > 0) {
-      const { error } = await client
-        .from('products')
-        .upsert(payload.products.map(toDbProduct), { onConflict: 'id' });
-      if (error) throw error;
+      const mapped = payload.products.map(toDbProduct);
+      for (let i = 0; i < mapped.length; i += CHUNK) {
+        const { error } = await client
+          .from('products')
+          .upsert(mapped.slice(i, i + CHUNK), { onConflict: 'id' });
+        if (error) throw error;
+      }
     }
     if (payload.movements?.length > 0) {
-      const { error } = await client
-        .from('stock_movements')
-        .upsert(payload.movements.map(toDbMovement), { onConflict: 'id' });
-      if (error) throw error;
+      const mappedMovs = payload.movements.map(toDbMovement);
+      for (let i = 0; i < mappedMovs.length; i += CHUNK) {
+        const { error } = await client
+          .from('stock_movements')
+          .upsert(mappedMovs.slice(i, i + CHUNK), { onConflict: 'id' });
+        if (error) throw error;
+      }
     }
     return;
   }

@@ -6,7 +6,9 @@ import {
   AlertCircle,
   CheckCircle2,
   Package,
-  Receipt
+  Receipt,
+  Cloud,
+  CloudOff
 } from 'lucide-react';
 import {
   parseProductsCSV,
@@ -14,6 +16,7 @@ import {
   parseExportedCSV
 } from '../utils/csvImporter';
 import { importProductsToDatabase, importBillsToDatabase } from '../db/importRepo';
+import { isCloudConfigured } from '../db/supabaseClient';
 
 export default function CsvImportModal({
   defaultType = 'auto',
@@ -72,9 +75,27 @@ export default function CsvImportModal({
         }.`;
       }
 
-      if (onFlushCloud) {
-        onFlushCloud();
+      if (isCloudConfigured && onFlushCloud) {
+        const flushRes = await onFlushCloud();
+        if (flushRes && flushRes.ok === false) {
+          setRawText('');
+          setFileName('');
+          setImportError(
+            `${summaryMsg} However, cloud push failed (${
+              flushRes.error || 'Supabase sync error'
+            }). Check Supabase setup/network and click "Flush Queued Changes Now" under Admin → Export & Backup.`
+          );
+          if (onImportComplete) {
+            onImportComplete(`${summaryMsg} (Saved locally; cloud sync pending)`);
+          }
+          return;
+        }
+        summaryMsg += ' Synced to cloud for all devices!';
+      } else if (!isCloudConfigured) {
+        summaryMsg +=
+          ' Saved to this browser only (Local Offline Mode — other devices will not see this until Supabase is connected & redeployed).';
       }
+
       if (onImportComplete) {
         onImportComplete(summaryMsg);
       }
@@ -127,6 +148,27 @@ export default function CsvImportModal({
               <input type="file" accept=".csv,text/csv" onChange={handleFileSelected} className="hidden" />
             </label>
           </div>
+
+          {/* Cloud Sync Connectivity Banner */}
+          {isCloudConfigured ? (
+            <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-xl px-3.5 py-2.5 text-emerald-200 flex items-center gap-2 text-[11px]">
+              <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong>Cloud Live Enabled:</strong> Imported records will automatically sync to Supabase so anyone opening your shared link sees them.
+              </span>
+            </div>
+          ) : (
+            <div className="bg-amber-950/50 border border-amber-500/40 rounded-xl px-3.5 py-2.5 text-amber-200 flex items-start gap-2 text-[11px]">
+              <CloudOff className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <strong>Local Offline Mode Active:</strong> Data imported right now is stored only in{' '}
+                <em>this browser</em> and will <strong>not</strong> appear on other devices when you share the link. To enable cross-device sync, add{' '}
+                <code className="text-amber-300">VITE_SUPABASE_URL</code> &amp;{' '}
+                <code className="text-amber-300">VITE_SUPABASE_ANON_KEY</code> in Vercel, trigger a{' '}
+                <strong>Redeploy</strong>, and run <code className="text-amber-300">supabase/schema.sql</code> in Supabase.
+              </div>
+            </div>
+          )}
 
           {/* Read-only Detected Format Indicator */}
           <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/60 border border-slate-800 rounded-xl p-3">

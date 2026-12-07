@@ -317,6 +317,7 @@ export default function AdminScreen({
   const handleSaveStockAdjustments = async () => {
     await saveAdminBatchProducts(editedProducts, bills);
     setDraftOverrides({});
+    if (onFlushCloud) await onFlushCloud();
     showToast('All inventory & opening stock adjustments saved atomically!');
   };
 
@@ -344,12 +345,14 @@ export default function AdminScreen({
       mrp: '100',
       openingQty: '50'
     });
+    if (onFlushCloud) await onFlushCloud();
     showToast(`New product "${created.name}" added to catalog successfully!`);
   };
 
   const handleDeleteProduct = async (productId) => {
     const target = products.find((p) => p.id === productId);
     await deleteProductsByIds([productId]);
+    if (onFlushCloud) await onFlushCloud();
     setDeleteItemConfirm(null);
     setSelectedStockIds((prev) => prev.filter((id) => id !== productId));
     showToast(`Product "${target?.name || ''}" deleted from catalog.`);
@@ -359,6 +362,7 @@ export default function AdminScreen({
     if (selectedStockIds.length === 0) return;
     const count = selectedStockIds.length;
     await deleteProductsByIds(selectedStockIds);
+    if (onFlushCloud) await onFlushCloud();
     setBulkDeleteConfirm(false);
     setSelectedStockIds([]);
     showToast(`${count} stock item${count > 1 ? 's' : ''} deleted from catalog.`);
@@ -367,6 +371,7 @@ export default function AdminScreen({
   const handleZeroStock = async (productId) => {
     const target = products.find((p) => p.id === productId);
     await zeroStockForProducts([productId], 'Manual zero stock from Admin');
+    if (onFlushCloud) await onFlushCloud();
     showToast(`Stock for "${target?.name || ''}" set to 0.`);
   };
 
@@ -374,6 +379,7 @@ export default function AdminScreen({
     if (selectedStockIds.length === 0) return;
     const count = selectedStockIds.length;
     await zeroStockForProducts(selectedStockIds, 'Bulk zero stock from Admin');
+    if (onFlushCloud) await onFlushCloud();
     setSelectedStockIds([]);
     showToast(`Stock set to 0 for ${count} selected item${count > 1 ? 's' : ''}.`);
   };
@@ -386,6 +392,7 @@ export default function AdminScreen({
       overrideModal.newStock,
       overrideModal.reason
     );
+    if (onFlushCloud) await onFlushCloud();
     showToast(
       `Stock updated to ${overrideModal.newStock} for "${overrideModal.product.name}".`
     );
@@ -416,6 +423,7 @@ export default function AdminScreen({
       )
     ) {
       await resetAllStocksToZero();
+      if (onFlushCloud) await onFlushCloud();
       setDraftOverrides({});
       setSelectedStockIds([]);
       showToast('All product stocks have been reset to 0.');
@@ -429,6 +437,7 @@ export default function AdminScreen({
       )
     ) {
       await clearAllProducts();
+      if (onFlushCloud) await onFlushCloud();
       setDraftOverrides({});
       setSelectedStockIds([]);
       showToast('All products have been deleted from catalog.');
@@ -472,6 +481,7 @@ export default function AdminScreen({
         const data = JSON.parse(event.target.result);
         const result = await restoreFullBackup(data);
         setDraftOverrides({});
+        if (onFlushCloud) await onFlushCloud();
         showToast(
           `Restored ${result.productsCount} products and ${result.billsCount} bills (next bill #BILL-${result.billCounter}).`
         );
@@ -1235,7 +1245,7 @@ export default function AdminScreen({
                 Download Full JSON Backup (All Tables + Counter)
               </button>
 
-              {isCloudConfigured && (
+              {isCloudConfigured ? (
                 <div className="bg-slate-950/80 border border-teal-500/30 rounded-xl p-3.5 space-y-2.5 text-xs">
                   <div className="font-bold text-teal-300 flex items-center justify-between">
                     <span>Cloud Sync (Supabase)</span>
@@ -1275,6 +1285,26 @@ export default function AdminScreen({
                     </button>
                   )}
                 </div>
+              ) : (
+                <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3.5 space-y-1.5 text-[11px] text-amber-200">
+                  <div className="font-bold text-amber-300">
+                    Cloud Sync Inactive (Local Offline Mode)
+                  </div>
+                  <p className="text-amber-200/90 leading-relaxed">
+                    Data saved or imported here stays only in this browser and will not sync to other devices when you share the link. To enable multi-device sync:
+                  </p>
+                  <ol className="list-decimal pl-4 space-y-0.5 text-amber-100/90">
+                    <li>
+                      Add <code>VITE_SUPABASE_URL</code> &amp; <code>VITE_SUPABASE_ANON_KEY</code> in Vercel Environment Variables.
+                    </li>
+                    <li>
+                      <strong>Redeploy</strong> the Vercel app (Vite reads env vars during build).
+                    </li>
+                    <li>
+                      Run <code>supabase/schema.sql</code> once in Supabase SQL Editor.
+                    </li>
+                  </ol>
+                </div>
               )}
 
               <label className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-center gap-2 cursor-pointer transition">
@@ -1308,6 +1338,7 @@ export default function AdminScreen({
                       )
                     ) {
                       await resetDatabaseToDefaults();
+                      if (onFlushCloud) await onFlushCloud();
                       showToast('Database reset to seed defaults.');
                     }
                   }}

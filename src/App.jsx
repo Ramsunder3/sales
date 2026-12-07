@@ -66,7 +66,7 @@ export default function App() {
       : 'local'
   );
   const [syncError, setSyncError] = useState('');
-  const syncInFlightRef = useRef(false);
+  const syncQueueRef = useRef(Promise.resolve());
 
   // Deep linking to Sales History search/filter
   const [historySearchQuery, setHistorySearchQuery] = useState('');
@@ -93,48 +93,56 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  const runCloudPull = useCallback(async (skipStartState = false) => {
-    if (!isCloudConfigured || syncInFlightRef.current) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setSyncStatus('offline');
-      return;
-    }
-    syncInFlightRef.current = true;
-    if (!skipStartState) {
-      setSyncStatus('syncing');
-    }
-    try {
-      await pullCloudStateToLocal();
-      setSyncStatus('synced');
-      setSyncError('');
-    } catch (err) {
-      console.error('Cloud sync failed:', err);
-      setSyncStatus('error');
-      setSyncError(err?.message || 'Cloud sync failed');
-    } finally {
-      syncInFlightRef.current = false;
-    }
+  const runCloudPull = useCallback((skipStartState = false) => {
+    const task = syncQueueRef.current.then(async () => {
+      if (!isCloudConfigured) return { mode: 'local', ok: false };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setSyncStatus('offline');
+        return { mode: 'offline', ok: false };
+      }
+      if (!skipStartState) {
+        setSyncStatus('syncing');
+      }
+      try {
+        const res = await pullCloudStateToLocal();
+        setSyncStatus('synced');
+        setSyncError('');
+        return { ...res, ok: true };
+      } catch (err) {
+        console.error('Cloud sync failed:', err);
+        const msg = err?.message || 'Cloud sync failed';
+        setSyncStatus('error');
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    });
+    syncQueueRef.current = task.catch(() => {});
+    return task;
   }, []);
 
-  const runOutboxFlush = useCallback(async () => {
-    if (!isCloudConfigured || syncInFlightRef.current) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      setSyncStatus('offline');
-      return;
-    }
-    syncInFlightRef.current = true;
-    setSyncStatus('syncing');
-    try {
-      await flushSyncOutbox();
-      setSyncStatus('synced');
-      setSyncError('');
-    } catch (err) {
-      console.error('Outbox flush failed:', err);
-      setSyncStatus('error');
-      setSyncError(err?.message || 'Outbox sync error');
-    } finally {
-      syncInFlightRef.current = false;
-    }
+  const runOutboxFlush = useCallback(() => {
+    const task = syncQueueRef.current.then(async () => {
+      if (!isCloudConfigured) return { ok: false, localOnly: true, flushed: 0, remaining: 0 };
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setSyncStatus('offline');
+        return { ok: false, offline: true, error: 'Device is offline.' };
+      }
+      setSyncStatus('syncing');
+      try {
+        const res = await flushSyncOutbox();
+        setSyncStatus('synced');
+        setSyncError('');
+        return { ...res, ok: true };
+      } catch (err) {
+        console.error('Outbox flush failed:', err);
+        const msg = err?.message || 'Outbox sync error';
+        setSyncStatus('error');
+        setSyncError(msg);
+        return { ok: false, error: msg };
+      }
+    });
+    syncQueueRef.current = task.catch(() => {});
+    return task;
   }, []);
 
   // Initial cloud restore + Realtime subscription + online/offline reconnect sync
