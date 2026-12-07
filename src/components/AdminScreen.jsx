@@ -65,6 +65,8 @@ export default function AdminScreen({
   lastBackupAt,
   billsAtLastBackup = 0,
   lastCloudSyncAt = null,
+  syncStatus = 'local',
+  syncError = '',
   pendingOutboxCount = 0,
   onPullFromCloud,
   onFlushCloud,
@@ -464,7 +466,12 @@ export default function AdminScreen({
 
   const handlePullCloudNow = async () => {
     try {
-      if (onPullFromCloud) await onPullFromCloud();
+      if (onPullFromCloud) {
+        const res = await onPullFromCloud();
+        if (res && res.ok === false) {
+          throw new Error(res.error || 'Failed to pull from cloud.');
+        }
+      }
       showToast('Synced latest shared history & stock from cloud!');
     } catch (err) {
       alert(err?.message || 'Failed to pull from cloud.');
@@ -1259,6 +1266,11 @@ export default function AdminScreen({
                       {lastCloudSyncAt ? formatBillTimestamp(lastCloudSyncAt) : 'Not synced yet'}
                     </strong>
                   </div>
+                  {syncStatus === 'error' && syncError && (
+                    <div className="bg-rose-950/70 border border-rose-500/40 rounded-lg p-2 text-[11px] text-rose-200">
+                      <strong>Sync Error:</strong> {syncError}
+                    </div>
+                  )}
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"

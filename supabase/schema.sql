@@ -126,6 +126,17 @@ create policy "shared_bill_events_all" on public.bill_events for all to anon, au
 drop policy if exists "shared_settings_all" on public.settings;
 create policy "shared_settings_all" on public.settings for all to anon, authenticated using (true) with check (true);
 
+-- Explicit Postgres role privileges (required alongside RLS for anon / publishable keys)
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on table
+  public.products,
+  public.bills,
+  public.bill_items,
+  public.stock_movements,
+  public.bill_events,
+  public.settings
+to anon, authenticated, service_role;
+
 -- 4. Enable Supabase Realtime on core tables
 do $$
 begin
@@ -559,3 +570,8 @@ begin
   end if;
 end;
 $$;
+
+grant execute on function public.rpc_create_bill(jsonb, jsonb, jsonb, jsonb) to anon, authenticated, service_role;
+grant execute on function public.rpc_void_bill(text, timestamptz, text, jsonb, jsonb) to anon, authenticated, service_role;
+grant execute on function public.rpc_update_bill(jsonb, jsonb, jsonb, jsonb) to anon, authenticated, service_role;
+grant execute on function public.rpc_replace_all_data(jsonb, jsonb, jsonb, jsonb, jsonb, jsonb) to anon, authenticated, service_role;

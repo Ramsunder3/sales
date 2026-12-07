@@ -583,6 +583,28 @@ export default function App() {
         </div>
       </header>
 
+      {/* Cloud Sync Error Banner */}
+      {isCloudConfigured && syncStatus === 'error' && syncError && (
+        <div className="bg-amber-950/90 border-b border-amber-500/40 px-4 py-2 text-xs text-amber-200">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="truncate">
+                <strong>Cloud Sync Error:</strong> {syncError} — run{' '}
+                <code>supabase/schema.sql</code> in Supabase SQL Editor and check your URL / key.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => runCloudPull()}
+              className="px-2.5 py-1 rounded-lg bg-amber-600/30 hover:bg-amber-600/50 border border-amber-400/50 text-amber-100 font-bold shrink-0 transition"
+            >
+              Retry Now
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main App Workspace Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
         {activeView === 'billing' && (
@@ -644,6 +666,8 @@ export default function App() {
             lastBackupAt={lastBackupAt}
             billsAtLastBackup={billsAtLastBackup}
             lastCloudSyncAt={lastCloudSyncAt}
+            syncStatus={syncStatus}
+            syncError={syncError}
             pendingOutboxCount={pendingOutboxCount}
             onPullFromCloud={runCloudPull}
             onFlushCloud={runOutboxFlush}
