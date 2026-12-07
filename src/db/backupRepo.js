@@ -251,8 +251,9 @@ export const resetDatabaseToDefaults = async (database = db) => {
     await database.products.bulkPut(seedProducts);
     await database.settings.put({ key: 'billCounter', value: 1001, updatedAt: now });
     await database.settings.put({ key: 'stallInfo', value: DEFAULT_STALL_INFO, updatedAt: now });
+    await database.settings.put({ key: 'savedStalls', value: [DEFAULT_STALL_INFO], updatedAt: now });
     await database.settings.put({ key: 'adminPinHash', value: defaultPinHash, updatedAt: now });
-    await database.settings.put({ key: 'schemaVersion', value: 2, updatedAt: now });
+    await database.settings.put({ key: 'schemaVersion', value: 3, updatedAt: now });
     await database.settings.put({ key: 'migrationDone', value: true, updatedAt: now });
 
     await enqueueSyncOutbox(database, 'full_restore', {

@@ -113,6 +113,7 @@ export default function AdminScreen({
     footerNote: stallInfo?.footerNote || ''
   }));
   const [stallSaveMsg, setStallSaveMsg] = useState('');
+  const [stallBillScope, setStallBillScope] = useState('matching');
   const [newPin, setNewPin] = useState('');
   const [pinChangeMsg, setPinChangeMsg] = useState('');
 
@@ -479,14 +480,17 @@ export default function AdminScreen({
   const handleSaveStallInfo = async (e) => {
     e.preventDefault();
     if (!onUpdateStallInfo) return;
-    await onUpdateStallInfo({
-      stallName: stallForm.stallName.trim() || 'KRL Consolidates',
-      eventTitle: stallForm.eventTitle.trim(),
-      location: stallForm.location.trim(),
-      headerNote: stallForm.headerNote.trim(),
-      footerNote: stallForm.footerNote.trim() || 'Thank you! Visit again.'
-    });
-    setStallSaveMsg('Stall & receipt settings updated!');
+    await onUpdateStallInfo(
+      {
+        stallName: stallForm.stallName.trim() || 'KRL Consolidates',
+        eventTitle: stallForm.eventTitle.trim(),
+        location: stallForm.location.trim(),
+        headerNote: stallForm.headerNote.trim(),
+        footerNote: stallForm.footerNote.trim() || 'Thank you! Visit again.'
+      },
+      stallBillScope
+    );
+    setStallSaveMsg('Stall settings & bills updated!');
     setTimeout(() => setStallSaveMsg(''), 3000);
   };
 
@@ -1100,7 +1104,7 @@ export default function AdminScreen({
 
             <div className="space-y-3 pt-2">
               <button
-                onClick={() => exportProductsCSV(products)}
+                onClick={() => exportProductsCSV(products, stallInfo)}
                 className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-between transition shadow"
               >
                 <div className="flex items-center gap-2">
@@ -1111,7 +1115,7 @@ export default function AdminScreen({
               </button>
 
               <button
-                onClick={() => exportBillsCSV(bills)}
+                onClick={() => exportBillsCSV(bills, null, stallInfo)}
                 className="w-full py-3 px-4 bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs rounded-xl border border-slate-700 flex items-center justify-between transition shadow"
               >
                 <div className="flex items-center gap-2">
@@ -1304,6 +1308,23 @@ export default function AdminScreen({
                   onChange={(e) => setStallForm({ ...stallForm, footerNote: e.target.value })}
                   className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
                 />
+              </div>
+
+              <div>
+                <label className="font-semibold text-slate-300 block mb-1">
+                  Reflect in Existing Bills
+                </label>
+                <select
+                  value={stallBillScope}
+                  onChange={(e) => setStallBillScope(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white focus:outline-none focus:border-teal-500"
+                >
+                  <option value="matching">
+                    Rename matching bills from &quot;{stallInfo?.stallName || 'current stall'}&quot;
+                  </option>
+                  <option value="all">Apply to ALL existing bills ({bills.length})</option>
+                  <option value="none">New bills only (keep past bills unchanged)</option>
+                </select>
               </div>
 
               {stallSaveMsg && (

@@ -27,6 +27,8 @@ create table if not exists public.bills (
   created_at timestamptz not null default now(),
   sale_date text not null,
   weekday text not null,
+  stall_name text,
+  stall_info jsonb,
   customer_name text,
   customer_phone text,
   payment_mode text not null default 'Cash',
@@ -45,6 +47,9 @@ create table if not exists public.bills (
   device_id text,
   synced_at timestamptz not null default now()
 );
+
+alter table public.bills add column if not exists stall_name text;
+alter table public.bills add column if not exists stall_info jsonb;
 
 create table if not exists public.bill_items (
   id text primary key,
@@ -164,7 +169,7 @@ declare
   v_mov jsonb;
 begin
   insert into public.bills (
-    id, bill_no, created_at, sale_date, weekday, customer_name, customer_phone,
+    id, bill_no, created_at, sale_date, weekday, stall_name, stall_info, customer_name, customer_phone,
     payment_mode, subtotal, extra_discount, custom_total, grand_total,
     cash_received, change_returned, status, is_edited, edited_at, edit_reason,
     voided_at, void_reason, device_id, synced_at
@@ -175,6 +180,8 @@ begin
     (p_bill->>'created_at')::timestamptz,
     p_bill->>'sale_date',
     p_bill->>'weekday',
+    p_bill->>'stall_name',
+    p_bill->'stall_info',
     p_bill->>'customer_name',
     p_bill->>'customer_phone',
     coalesce(p_bill->>'payment_mode', 'Cash'),
@@ -343,7 +350,9 @@ begin
   end if;
 
   update public.bills
-  set customer_name = p_bill->>'customer_name',
+  set stall_name = coalesce(p_bill->>'stall_name', stall_name),
+      stall_info = coalesce(p_bill->'stall_info', stall_info),
+      customer_name = p_bill->>'customer_name',
       customer_phone = p_bill->>'customer_phone',
       payment_mode = coalesce(p_bill->>'payment_mode', payment_mode),
       subtotal = coalesce((p_bill->>'subtotal')::numeric, subtotal),
@@ -466,7 +475,7 @@ begin
   from jsonb_array_elements(coalesce(p_products, '[]'::jsonb)) as x;
 
   insert into public.bills (
-    id, bill_no, created_at, sale_date, weekday, customer_name, customer_phone,
+    id, bill_no, created_at, sale_date, weekday, stall_name, stall_info, customer_name, customer_phone,
     payment_mode, subtotal, extra_discount, custom_total, grand_total,
     cash_received, change_returned, status, is_edited, edited_at, edit_reason,
     voided_at, void_reason, device_id, synced_at
@@ -477,6 +486,8 @@ begin
     coalesce((x->>'created_at')::timestamptz, now()),
     x->>'sale_date',
     x->>'weekday',
+    x->>'stall_name',
+    x->'stall_info',
     x->>'customer_name',
     x->>'customer_phone',
     coalesce(x->>'payment_mode', 'Cash'),

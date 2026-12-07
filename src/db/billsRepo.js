@@ -106,6 +106,10 @@ export const createBillAtomic = async (billInput, database = db) => {
         : Math.max(0, Number((subtotal - grandTotal).toFixed(2)));
 
     const allProducts = await database.products.toArray();
+    const stallSetting = await database.settings.get('stallInfo');
+    const activeStallInfo = billInput.stallInfo || stallSetting?.value || null;
+    const stallName =
+      billInput.stallName?.trim() || activeStallInfo?.stallName || 'KRL Consolidates';
     const apportionedItems = apportionDiscountToItems(rawItems, grandTotal);
 
     const billRow = {
@@ -114,6 +118,8 @@ export const createBillAtomic = async (billInput, database = db) => {
       createdAt,
       saleDate,
       weekday,
+      stallName,
+      stallInfo: activeStallInfo ? { ...activeStallInfo, stallName } : { stallName },
       customerName: billInput.customerName?.trim() || undefined,
       customerPhone: billInput.customerPhone?.trim() || undefined,
       paymentMode: billInput.paymentMode || 'Cash',
@@ -371,6 +377,8 @@ export const updateBillAtomic = async (updatedBillInput, database = db) => {
 
     const nextBillRow = {
       ...origBill,
+      stallName: updatedBillInput.stallName?.trim() || origBill.stallName,
+      stallInfo: updatedBillInput.stallInfo || origBill.stallInfo,
       customerName: updatedBillInput.customerName?.trim() || undefined,
       customerPhone: updatedBillInput.customerPhone?.trim() || undefined,
       paymentMode: nextPaymentMode,
@@ -416,5 +424,45 @@ export const updateBillAtomic = async (updatedBillInput, database = db) => {
     });
 
     return afterSnapshot;
+  });
+};
+
+/**
+ * Update stallName & stallInfo snapshot on existing bills (either matching oldStallName or all bills).
+ */
+export const updateBillsStallMetadata = async (
+  newStallInfo,
+  { scope = 'matching', previousStallName = '' } = {},
+  database = db
+) => {
+  if (!newStallInfo?.stallName) return { updatedCount: 0 };
+  const nextName = newStallInfo.stallName.trim();
+  const nextSnapshot = { ...newStallInfo, stallName: nextName };
+  const prevNorm = previousStallName.trim().toLowerCase();
+
+  return database.transaction('rw', getTables(database), async () => {
+    const allBills = await database.bills.toArray();
+    const targets = allBills.filter((b) => {
+      if (scope === 'all') return true;
+      const bName = (b.stallName || '').trim().toLowerCase();
+      return !bName || (prevNorm && bName === prevNorm);
+    });
+
+    if (targets.length === 0) return { updatedCount: 0 };
+
+    const updatedBills = targets.map((b) => ({
+      ...b,
+      stallName: nextName,
+      stallInfo: nextSnapshot
+    }));
+
+    await database.bills.bulkPut(updatedBills);
+    await enqueueSyncOutbox(database, 'update_bills_stall', {
+      billIds: updatedBills.map((b) => b.id),
+      stallName: nextName,
+      stallInfo: nextSnapshot
+    });
+
+    return { updatedCount: updatedBills.length };
   });
 };

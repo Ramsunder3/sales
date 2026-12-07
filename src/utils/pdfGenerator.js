@@ -1,16 +1,36 @@
 import { sendWhatsAppBill, isMobileDevice } from './whatsapp';
 import { formatDateOnly, formatTimeOnly, getWeekday, toSaleDate } from './dateUtils';
 
-/**
- * Dynamically load jsPDF & jspdf-autotable only when generating/exporting PDFs
- * so the main bundle stays lean.
- */
 const loadPdfLibs = async () => {
   const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
     import('jspdf'),
     import('jspdf-autotable')
   ]);
   return { jsPDF, autoTable };
+};
+
+export const sanitizeFileSlug = (name, fallback = 'KRLConsolidates') => {
+  const clean = String(name || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return clean || fallback;
+};
+
+export const resolveEffectiveStall = (bill, stallInfo = {}) => {
+  const fromBill = bill?.stallInfo || {};
+  const stallName =
+    bill?.stallName || fromBill.stallName || stallInfo?.stallName || 'KRL Consolidates';
+  const eventTitle =
+    fromBill.eventTitle !== undefined ? fromBill.eventTitle : stallInfo?.eventTitle || '';
+  const location =
+    fromBill.location !== undefined ? fromBill.location : stallInfo?.location || '';
+  const footerNote =
+    fromBill.footerNote !== undefined
+      ? fromBill.footerNote
+      : stallInfo?.footerNote || 'Thank you! Visit again.';
+
+  return { stallName, eventTitle, location, footerNote };
 };
 
 export const buildBillPDFDoc = async (bill, stallInfo = {}) => {
@@ -25,10 +45,11 @@ export const buildBillPDFDoc = async (bill, stallInfo = {}) => {
   const primaryColor = [15, 118, 110];
   let yPos = 8;
 
-  const stallHeading = (stallInfo?.stallName || 'KRL CONSOLIDATES').toUpperCase();
-  const eventTitle = stallInfo?.eventTitle || 'Nanma Onanilavu - 2026';
-  const locationLine = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet';
-  const footerNote = stallInfo?.footerNote || 'Thank you! Visit again.';
+  const effective = resolveEffectiveStall(bill, stallInfo);
+  const stallHeading = effective.stallName.toUpperCase();
+  const eventTitle = effective.eventTitle;
+  const locationLine = effective.location;
+  const footerNote = effective.footerNote || 'Thank you! Visit again.';
 
   const createdAt = bill.createdAt || bill.dateTime;
   const saleDate = bill.saleDate || toSaleDate(createdAt);
@@ -41,15 +62,19 @@ export const buildBillPDFDoc = async (bill, stallInfo = {}) => {
   doc.text(stallHeading, 40, yPos, { align: 'center', maxWidth: 72 });
   yPos += 4.5;
 
-  doc.setFontSize(8.5);
-  doc.setTextColor(50, 50, 50);
-  doc.text(eventTitle, 40, yPos, { align: 'center', maxWidth: 72 });
-  yPos += 4;
+  if (eventTitle) {
+    doc.setFontSize(8.5);
+    doc.setTextColor(50, 50, 50);
+    doc.text(eventTitle, 40, yPos, { align: 'center', maxWidth: 72 });
+    yPos += 4;
+  }
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
-  doc.text(locationLine, 40, yPos, { align: 'center', maxWidth: 72 });
-  yPos += 4;
+  if (locationLine) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.text(locationLine, 40, yPos, { align: 'center', maxWidth: 72 });
+    yPos += 4;
+  }
 
   doc.setDrawColor(200, 200, 200);
   doc.setLineWidth(0.3);
@@ -160,21 +185,25 @@ export const buildBillPDFDoc = async (bill, stallInfo = {}) => {
 };
 
 export const generateBillPDF = async (bill, stallInfo) => {
+  const effective = resolveEffectiveStall(bill, stallInfo);
+  const slug = sanitizeFileSlug(effective.stallName);
   const doc = await buildBillPDFDoc(bill, stallInfo);
-  doc.save(`${bill.billNo}_KRLConsolidates_Receipt.pdf`);
+  doc.save(`${bill.billNo}_${slug}_Receipt.pdf`);
 };
 
 export const shareBillPDFToCustomer = async (bill, stallInfo, customPhone) => {
+  const effective = resolveEffectiveStall(bill, stallInfo);
+  const slug = sanitizeFileSlug(effective.stallName);
   const doc = await buildBillPDFDoc(bill, stallInfo);
   const pdfBlob = doc.output('blob');
-  const fileName = `${bill.billNo}_KRLConsolidates_Receipt.pdf`;
+  const fileName = `${bill.billNo}_${slug}_Receipt.pdf`;
   const file = new File([pdfBlob], fileName, { type: 'application/pdf' });
 
   if (isMobileDevice() && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({
-        title: `${stallInfo?.stallName || 'KRL Consolidates'} Bill ${bill.billNo}`,
-        text: `Receipt for Bill #${bill.billNo} (${formatDateOnly(bill.saleDate || bill.createdAt || bill.dateTime)}). Total: ₹${bill.grandTotal}`,
+        title: `${effective.stallName} Bill ${bill.billNo}`,
+        text: `Receipt for Bill #${bill.billNo} from ${effective.stallName} (${formatDateOnly(bill.saleDate || bill.createdAt || bill.dateTime)}). Total: ₹${bill.grandTotal}`,
         files: [file]
       });
       return;
@@ -197,16 +226,22 @@ export const shareBillPDFToCustomer = async (bill, stallInfo, customPhone) => {
 export const exportSalesHistoryPDF = async (bills = [], stallInfo = {}, label = 'All Dates') => {
   const { jsPDF, autoTable } = await loadPdfLibs();
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const stallName = stallInfo?.stallName || 'KRL Consolidates';
+  const slug = sanitizeFileSlug(stallName);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(15, 118, 110);
-  doc.text(`${stallInfo?.stallName || 'KRL Consolidates'} — Sales History Report`, 14, 14);
+  doc.text(`${stallName} — Sales History Report`, 14, 14);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(80, 80, 80);
-  doc.text(`Range: ${label} • Generated: ${formatDateOnly(new Date())} (${getWeekday(new Date())})`, 14, 20);
+  doc.text(
+    `Range: ${label} • Generated: ${formatDateOnly(new Date())} (${getWeekday(new Date())})`,
+    14,
+    20
+  );
 
   const rows = bills.map((b) => {
     const createdAt = b.createdAt || b.dateTime;
@@ -215,6 +250,7 @@ export const exportSalesHistoryPDF = async (bills = [], stallInfo = {}, label = 
     const units = (b.items || []).reduce((s, i) => s + (parseInt(i.qty, 10) || 0), 0);
     return [
       b.billNo,
+      b.stallName || stallName,
       saleDate,
       weekday,
       formatTimeOnly(createdAt),
@@ -228,11 +264,11 @@ export const exportSalesHistoryPDF = async (bills = [], stallInfo = {}, label = 
 
   autoTable(doc, {
     startY: 25,
-    head: [['Bill No', 'Date', 'Day', 'Time', 'Customer', 'Mode', 'Units', 'Total', 'Status']],
+    head: [['Bill No', 'Stall', 'Date', 'Day', 'Time', 'Customer', 'Mode', 'Units', 'Total', 'Status']],
     body: rows,
     styles: { fontSize: 8, cellPadding: 2 },
     headStyles: { fillColor: [15, 118, 110], textColor: [255, 255, 255] }
   });
 
-  doc.save(`KRLConsolidates_SalesHistory_${toSaleDate(new Date())}.pdf`);
+  doc.save(`${slug}_SalesHistory_${toSaleDate(new Date())}.pdf`);
 };

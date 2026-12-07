@@ -389,6 +389,8 @@ export default function BillingScreen({
       const billPayload = {
         billNo: currentBillNo,
         createdAt: new Date().toISOString(),
+        stallName: stallInfo?.stallName || 'KRL Consolidates',
+        stallInfo,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
         paymentMode,
@@ -767,9 +769,14 @@ export default function BillingScreen({
                 </div>
                 <div>
                   <h3 className="font-extrabold text-white text-base font-heading">Current Bill</h3>
-                  <div className="text-xs text-teal-400 font-mono font-bold flex items-center gap-1.5 mt-0.5">
+                  <div className="text-xs text-teal-400 font-mono font-bold flex items-center gap-1.5 mt-0.5 flex-wrap">
                     <span className="w-1.5 h-1.5 rounded-full bg-teal-400 animate-pulse" />
                     <span>{currentBillNo}</span>
+                    {stallInfo?.stallName && (
+                      <span className="font-sans text-[10px] font-semibold text-emerald-300 bg-emerald-950/60 border border-emerald-700/40 px-1.5 py-0.5 rounded">
+                        {stallInfo.stallName}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>

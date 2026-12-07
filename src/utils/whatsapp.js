@@ -9,20 +9,35 @@ export const formatWhatsAppPhone = (phone) => {
   return cleaned;
 };
 
-export const generateWhatsAppBillMessage = (bill, stallInfo) => {
+export const generateWhatsAppBillMessage = (bill, stallInfo = {}) => {
   const createdAt = bill.createdAt || bill.dateTime;
   const saleDate = bill.saleDate || toSaleDate(createdAt);
   const weekday = bill.weekday || getWeekday(saleDate);
   const dateStr = `${formatDateOnly(saleDate)} (${weekday})`;
   const timeStr = formatTimeOnly(createdAt);
 
-  const stallHeading = (stallInfo?.stallName || 'KRL CONSOLIDATES').toUpperCase();
-  const eventHeading = stallInfo?.eventTitle || 'Nanma Onanilavu - 2026';
-  const venueHeading = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet';
-  const footerNote = stallInfo?.footerNote || 'Thank you! Visit again.';
+  const fromBill = bill?.stallInfo || {};
+  const stallHeading = (
+    bill?.stallName ||
+    fromBill.stallName ||
+    stallInfo?.stallName ||
+    'KRL Consolidates'
+  ).toUpperCase();
+  const eventHeading =
+    fromBill.eventTitle !== undefined ? fromBill.eventTitle : stallInfo?.eventTitle || '';
+  const venueHeading =
+    fromBill.location !== undefined ? fromBill.location : stallInfo?.location || '';
+  const footerNote =
+    fromBill.footerNote !== undefined
+      ? fromBill.footerNote
+      : stallInfo?.footerNote || 'Thank you! Visit again.';
 
-  let text = `🧾 *${stallHeading} - ${eventHeading.toUpperCase()}*\n`;
-  text += `📍 *${venueHeading}*\n`;
+  let text = eventHeading
+    ? `🧾 *${stallHeading} - ${eventHeading.toUpperCase()}*\n`
+    : `🧾 *${stallHeading}*\n`;
+  if (venueHeading) {
+    text += `📍 *${venueHeading}*\n`;
+  }
   text += `*Stall Sales Receipt*\n`;
   text += `------------------------------------\n`;
   text += `*Bill No:* ${bill.billNo}\n`;
@@ -49,7 +64,7 @@ export const generateWhatsAppBillMessage = (bill, stallInfo) => {
 
   text += `*GRAND TOTAL: ₹${bill.grandTotal}*\n`;
   text += `------------------------------------\n`;
-  text += `${footerNote} 🙏`;
+  text += `${footerNote || 'Thank you! Visit again.'} 🙏`;
 
   return text;
 };

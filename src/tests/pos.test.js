@@ -7,10 +7,12 @@ import { apportionDiscountToItems, findMatchingProduct } from '../utils/stockMat
 import { verifyPin, hashPin } from '../utils/pinCrypto';
 import { analyzeItemSales } from '../utils/itemSalesAnalyzer';
 import { buildDayWiseLedger } from '../db/reportsRepo';
-import { createBillAtomic, voidBillAtomic, updateBillAtomic, getAllBillsWithItems, getBillEvents } from '../db/billsRepo';
+import { createBillAtomic, voidBillAtomic, updateBillAtomic, getAllBillsWithItems, getBillEvents, updateBillsStallMetadata } from '../db/billsRepo';
 import { buildFullBackupPayload, restoreFullBackup, resetDatabaseToDefaults } from '../db/backupRepo';
 import { migrateFromLocalStorage } from '../db/migrateFromLocal';
 import { flushSyncOutbox, pullCloudStateToLocal, computeCountersFromBills, toDbProduct, toDbBill, toDbBillItem } from '../db/sync';
+import { resolveEffectiveStall } from '../utils/pdfGenerator';
+import { generateWhatsAppBillMessage } from '../utils/whatsapp';
 
 const createTestDb = () => {
   const testDb = new Dexie(`test_db_${Math.random().toString(36).slice(2)}`);
@@ -389,5 +391,70 @@ describe('Multi-counter prefixes, sync outbox & cloud history restoration', () =
     const countersMap = computeCountersFromBills([{ billNo: 'A-1012' }, { billNo: 'B-1004' }]);
     expect(countersMap.get('billCounter_A')).toBe(1012);
     expect(countersMap.get('billCounter_B')).toBe(1004);
+  });
+
+  it('stores stall metadata on new bills, updates existing bills when requested, and reflects in receipts', async () => {
+    const stallDb = createTestDb();
+    await stallDb.products.put({
+      id: 'PROD-01',
+      srNo: 1,
+      name: 'PUTTUPODI',
+      brand: 'Ponkathir',
+      weight: '500GM',
+      mrp: 70,
+      openingQty: 20,
+      currentStock: 20
+    });
+    await stallDb.settings.put({
+      key: 'stallInfo',
+      value: { stallName: 'Stall Alpha', eventTitle: 'Onam Fest', location: 'Kochi' }
+    });
+
+    const bill1 = await createBillAtomic(
+      {
+        counterPrefix: 'A',
+        createdAt: '2026-12-07T14:30:00+05:30',
+        paymentMode: 'Cash',
+        grandTotal: 70,
+        items: [{ productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 1, rate: 70, amount: 70 }]
+      },
+      stallDb
+    );
+
+    expect(bill1.stallName).toBe('Stall Alpha');
+    expect(resolveEffectiveStall(bill1, {}).stallName).toBe('Stall Alpha');
+    expect(generateWhatsAppBillMessage(bill1, {})).toContain('STALL ALPHA');
+
+    // Rename Stall Alpha -> Malabar Snacks and update matching bills
+    await updateBillsStallMetadata(
+      { stallName: 'Malabar Snacks', eventTitle: 'Fest 2026', location: 'Thrissur' },
+      { scope: 'matching', previousStallName: 'Stall Alpha' },
+      stallDb
+    );
+
+    // Create a bill for a completely separate second stall
+    const bill2 = await createBillAtomic(
+      {
+        counterPrefix: 'B',
+        stallName: 'Kochi Spice Stall',
+        stallInfo: { stallName: 'Kochi Spice Stall', eventTitle: '', location: '' },
+        createdAt: '2026-12-07T14:45:00+05:30',
+        paymentMode: 'UPI',
+        grandTotal: 70,
+        items: [{ productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 1, rate: 70, amount: 70 }]
+      },
+      stallDb
+    );
+
+    const billsAfterRename = await getAllBillsWithItems(stallDb);
+    const updatedB1 = billsAfterRename.find((b) => b.billNo === bill1.billNo);
+    const keptB2 = billsAfterRename.find((b) => b.billNo === bill2.billNo);
+
+    expect(updatedB1.stallName).toBe('Malabar Snacks');
+    expect(keptB2.stallName).toBe('Kochi Spice Stall');
+    expect(resolveEffectiveStall(updatedB1, {}).location).toBe('Thrissur');
+    expect(generateWhatsAppBillMessage(updatedB1, {})).toContain('MALABAR SNACKS');
+    expect(generateWhatsAppBillMessage(keptB2, {})).toContain('KOCHI SPICE STALL');
+    expect(generateWhatsAppBillMessage(keptB2, {})).not.toContain('Nanma Onanilavu');
   });
 });

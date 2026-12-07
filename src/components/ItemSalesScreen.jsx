@@ -76,7 +76,7 @@ export default function ItemSalesScreen({
 
   const handleExportCSV = () => {
     const rangeLabel = dateRange === 'all' ? 'All_Dates' : dateRange;
-    exportItemSalesCSV(analyzedItems, rangeLabel);
+    exportItemSalesCSV(analyzedItems, rangeLabel, stallInfo);
   };
 
   return (

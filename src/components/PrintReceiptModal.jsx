@@ -1,6 +1,10 @@
 import React from 'react';
 import { X, Printer, Download, MessageSquare, Share2 } from 'lucide-react';
-import { generateBillPDF, shareBillPDFToCustomer } from '../utils/pdfGenerator';
+import {
+  generateBillPDF,
+  shareBillPDFToCustomer,
+  resolveEffectiveStall
+} from '../utils/pdfGenerator';
 import { sendWhatsAppBill } from '../utils/whatsapp';
 import { formatDateOnly, formatTimeOnly, getWeekday, toSaleDate } from '../utils/dateUtils';
 
@@ -11,10 +15,7 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
   const saleDate = bill.saleDate || toSaleDate(createdAt);
   const weekday = bill.weekday || getWeekday(saleDate);
 
-  const stallHeading = stallInfo?.stallName || 'KRL CONSOLIDATES';
-  const eventTitle = stallInfo?.eventTitle || 'NANMA ONANILAVU - 2026';
-  const locationLine = stallInfo?.location || 'Vyapari Bhavan, Muvarasanpet';
-  const footerNote = stallInfo?.footerNote || 'Thank you! Visit again.';
+  const effective = resolveEffectiveStall(bill, stallInfo);
 
   const handlePrint = () => {
     window.print();
@@ -58,14 +59,18 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
             className="bg-white text-black p-5 rounded-lg shadow-2xl w-[280px] font-mono text-xs leading-tight border border-slate-300 relative"
           >
             <div className="text-center font-black text-xs tracking-wide uppercase">
-              {stallHeading}
+              {effective.stallName}
             </div>
-            <div className="text-center font-bold text-[11px] text-slate-800 uppercase">
-              {eventTitle}
-            </div>
-            <div className="text-center text-[10px] text-slate-600 mb-2">
-              {locationLine}
-            </div>
+            {effective.eventTitle && (
+              <div className="text-center font-bold text-[11px] text-slate-800 uppercase">
+                {effective.eventTitle}
+              </div>
+            )}
+            {effective.location && (
+              <div className="text-center text-[10px] text-slate-600 mb-2">
+                {effective.location}
+              </div>
+            )}
             <div className="border-b border-dashed border-slate-400 my-2" />
 
             <div className="flex justify-between">
@@ -103,7 +108,8 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
             {(bill.items || []).map((item, idx) => (
               <div key={idx} className="grid grid-cols-12 py-0.5 border-b border-slate-100">
                 <div className="col-span-6 pr-1 font-semibold">
-                  {item.name} <span className="text-[9px] text-slate-600 font-normal">({item.weight})</span>
+                  {item.name}{' '}
+                  <span className="text-[9px] text-slate-600 font-normal">({item.weight})</span>
                 </div>
                 <div className="col-span-2 text-center">{item.qty}</div>
                 <div className="col-span-2 text-right">₹{item.rate}</div>
@@ -144,7 +150,9 @@ export default function PrintReceiptModal({ bill, stallInfo, onClose }) {
 
             <div className="border-b border-dashed border-slate-400 my-3" />
 
-            <div className="text-center text-[10px] text-slate-500 italic">{footerNote}</div>
+            <div className="text-center text-[10px] text-slate-500 italic">
+              {effective.footerNote}
+            </div>
           </div>
         </div>
 

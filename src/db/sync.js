@@ -43,6 +43,8 @@ export const toDbBill = (b) => ({
   created_at: b.createdAt,
   sale_date: b.saleDate,
   weekday: b.weekday,
+  stall_name: b.stallName || null,
+  stall_info: b.stallInfo || null,
   customer_name: b.customerName || null,
   customer_phone: b.customerPhone || null,
   payment_mode: b.paymentMode || 'Cash',
@@ -68,6 +70,8 @@ export const fromDbBill = (r) => ({
   createdAt: r.created_at,
   saleDate: r.sale_date,
   weekday: r.weekday,
+  stallName: r.stall_name || r.stall_info?.stallName || undefined,
+  stallInfo: r.stall_info || undefined,
   customerName: r.customer_name || undefined,
   customerPhone: r.customer_phone || undefined,
   paymentMode: r.payment_mode || 'Cash',
@@ -270,6 +274,21 @@ const processOutboxEntry = async (client, entry) => {
     return;
   }
 
+  if (op === 'update_bills_stall') {
+    if (payload.billIds?.length > 0) {
+      const { error } = await client
+        .from('bills')
+        .update({
+          stall_name: payload.stallName,
+          stall_info: payload.stallInfo,
+          synced_at: new Date().toISOString()
+        })
+        .in('id', payload.billIds);
+      if (error) throw error;
+    }
+    return;
+  }
+
   if (op === 'full_restore') {
     const { error: clearErr } = await client.rpc('rpc_replace_all_data', {
       p_products: (payload.products || []).map(toDbProduct),
@@ -437,7 +456,7 @@ export const pullCloudStateToLocal = async (database = db, client = getSupabaseC
       if (cloudEvents.length > 0) await database.bill_events.bulkPut(cloudEvents);
 
       for (const s of cloudSettings) {
-        if (s?.key && (s.key === 'stallInfo' || s.key === 'adminPinHash')) {
+        if (s?.key && (s.key === 'stallInfo' || s.key === 'savedStalls' || s.key === 'adminPinHash')) {
           await database.settings.put({
             key: s.key,
             value: s.value,

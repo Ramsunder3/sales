@@ -90,6 +90,7 @@ export default function BillHistoryScreen({
   const [dateFrom, setDateFrom] = useState(initialDateFilter || '');
   const [dateTo, setDateTo] = useState(initialDateFilter || '');
   const [weekdayFilter, setWeekdayFilter] = useState('all');
+  const [stallFilter, setStallFilter] = useState('all');
   const [paymentFilter, setPaymentFilter] = useState('all'); // 'all', 'Cash', 'UPI', 'Card'
   const [statusFilter, setStatusFilter] = useState('all'); // 'all', 'active', 'edited', 'void'
   const [sortBy, setSortBy] = useState('date_desc');
@@ -158,6 +159,17 @@ export default function BillHistoryScreen({
     return Array.from(map.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [products, bills]);
 
+  // Distinct stall names across bills + active stall
+  const availableStalls = useMemo(() => {
+    const set = new Set();
+    if (stallInfo?.stallName) set.add(stallInfo.stallName);
+    for (const b of bills) {
+      const name = b.stallName || b.stallInfo?.stallName;
+      if (name) set.add(name);
+    }
+    return Array.from(set);
+  }, [bills, stallInfo]);
+
   const getMatchingItemsInBill = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
     return (bill) => {
@@ -175,6 +187,10 @@ export default function BillHistoryScreen({
       if (statusFilter === 'edited' && !b.isEdited) return false;
 
       if (paymentFilter !== 'all' && (b.paymentMode || 'Cash') !== paymentFilter) return false;
+      if (stallFilter !== 'all') {
+        const bStall = b.stallName || b.stallInfo?.stallName || stallInfo?.stallName || '';
+        if (bStall !== stallFilter) return false;
+      }
 
       const createdAt = b.createdAt || b.dateTime;
       const saleDate = b.saleDate || toSaleDate(createdAt);
@@ -227,6 +243,8 @@ export default function BillHistoryScreen({
     selectedProductFilter,
     statusFilter,
     paymentFilter,
+    stallFilter,
+    stallInfo,
     dateFrom,
     dateTo,
     weekdayFilter
@@ -340,6 +358,7 @@ export default function BillHistoryScreen({
     setDateFrom('');
     setDateTo('');
     setWeekdayFilter('all');
+    setStallFilter('all');
     setPaymentFilter('all');
     setStatusFilter('all');
     setPage(1);
@@ -389,6 +408,7 @@ export default function BillHistoryScreen({
     dateFrom ||
     dateTo ||
     weekdayFilter !== 'all' ||
+    stallFilter !== 'all' ||
     paymentFilter !== 'all' ||
     statusFilter !== 'all' ||
     searchScope !== 'all';
@@ -457,7 +477,7 @@ export default function BillHistoryScreen({
 
           {/* Range Exports: CSV, JSON, PDF */}
           <button
-            onClick={() => exportBillsCSV(sortedBills, 'KRLConsolidates_SalesHistory')}
+            onClick={() => exportBillsCSV(sortedBills, null, stallInfo)}
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition"
             title="Export filtered sales to CSV"
           >
@@ -639,6 +659,24 @@ export default function BillHistoryScreen({
               <option value="UPI">UPI</option>
               <option value="Card">Card</option>
             </select>
+
+            {availableStalls.length > 1 && (
+              <select
+                value={stallFilter}
+                onChange={(e) => {
+                  setStallFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="bg-slate-900 border border-slate-700 text-teal-300 rounded-xl px-2.5 py-1.5 font-semibold focus:outline-none focus:border-teal-500 max-w-[180px]"
+              >
+                <option value="all">All Stalls ({availableStalls.length})</option>
+                {availableStalls.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
               {[
@@ -1022,6 +1060,11 @@ export default function BillHistoryScreen({
 
                           <td className="py-3 px-3 font-mono font-bold text-teal-400">
                             <div>{bill.billNo}</div>
+                            {(bill.stallName || bill.stallInfo?.stallName) && (
+                              <span className="font-sans text-[10px] font-semibold text-slate-400 block truncate max-w-[140px]">
+                                {bill.stallName || bill.stallInfo?.stallName}
+                              </span>
+                            )}
                             {bill.isEdited && (
                               <span className="text-[9px] font-bold text-amber-300/90 uppercase tracking-wider block">
                                 • Edited
@@ -1359,6 +1402,11 @@ export default function BillHistoryScreen({
                 <div className="text-xs text-slate-400">
                   {formatBillTimestamp(selectedBill.createdAt || selectedBill.dateTime)}
                 </div>
+                {(selectedBill.stallName || selectedBill.stallInfo?.stallName || stallInfo?.stallName) && (
+                  <div className="text-[11px] text-teal-300 font-semibold mt-0.5">
+                    Stall: {selectedBill.stallName || selectedBill.stallInfo?.stallName || stallInfo?.stallName}
+                  </div>
+                )}
               </div>
               <button
                 onClick={() => setSelectedBill(null)}

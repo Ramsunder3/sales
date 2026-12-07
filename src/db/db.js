@@ -34,6 +34,16 @@ db.version(2).stores({
   sync_outbox: 'id, op, status, createdAt'
 });
 
+db.version(3).stores({
+  products: 'id, srNo, brand, name, updatedAt',
+  bills: 'id, &billNo, saleDate, status, paymentMode, stallName, createdAt',
+  bill_items: 'id, billId, productId, saleDate',
+  stock_movements: 'id, productId, saleDate, billId, type, createdAt',
+  bill_events: 'id, billId, type, at',
+  settings: 'key',
+  sync_outbox: 'id, op, status, createdAt'
+});
+
 export const enqueueSyncOutbox = async (database, op, payload) => {
   if (!database?.sync_outbox) return;
   const id =
@@ -100,8 +110,16 @@ export const ensureDefaultSettings = async (database = db) => {
   if (!existingStall) {
     await database.settings.put({ key: 'stallInfo', value: DEFAULT_STALL_INFO, updatedAt: now });
   }
+  const existingSavedStalls = await database.settings.get('savedStalls');
+  if (!existingSavedStalls) {
+    await database.settings.put({
+      key: 'savedStalls',
+      value: [DEFAULT_STALL_INFO],
+      updatedAt: now
+    });
+  }
   const existingVersion = await database.settings.get('schemaVersion');
-  if (!existingVersion) {
-    await database.settings.put({ key: 'schemaVersion', value: 2, updatedAt: now });
+  if (!existingVersion || existingVersion.value < 3) {
+    await database.settings.put({ key: 'schemaVersion', value: 3, updatedAt: now });
   }
 };

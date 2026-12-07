@@ -1,8 +1,10 @@
 import { toSaleDate, getWeekday, formatTimeOnly } from './dateUtils';
+import { sanitizeFileSlug } from './pdfGenerator';
 
 export const exportToCSV = (filename, rows) => {
-  const csvContent =
-    rows.map((e) => e.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const csvContent = rows
+    .map((e) => e.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(','))
+    .join('\n');
 
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -15,7 +17,8 @@ export const exportToCSV = (filename, rows) => {
   URL.revokeObjectURL(url);
 };
 
-export const exportProductsCSV = (products) => {
+export const exportProductsCSV = (products, stallInfo = {}) => {
+  const slug = sanitizeFileSlug(stallInfo?.stallName);
   const headers = [
     'Sr No',
     'Product Name',
@@ -46,12 +49,17 @@ export const exportProductsCSV = (products) => {
   ]);
 
   const timestamp = toSaleDate(new Date());
-  exportToCSV(`KRLConsolidates_Inventory_${timestamp}.csv`, [headers, ...dataRows]);
+  exportToCSV(`${slug}_Inventory_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
-export const exportBillsCSV = (bills, filenamePrefix = 'KRLConsolidates_SalesLog') => {
+export const exportBillsCSV = (bills, filenamePrefix = null, stallInfo = {}) => {
+  const fallbackStall = stallInfo?.stallName || 'KRL Consolidates';
+  const slug = sanitizeFileSlug(fallbackStall);
+  const prefix = filenamePrefix || `${slug}_SalesLog`;
+
   const headers = [
     'Bill No',
+    'Stall Name',
     'Date',
     'Day',
     'Time',
@@ -80,6 +88,7 @@ export const exportBillsCSV = (bills, filenamePrefix = 'KRLConsolidates_SalesLog
 
     return [
       b.billNo,
+      b.stallName || b.stallInfo?.stallName || fallbackStall,
       saleDate,
       weekday,
       timeStr,
@@ -97,10 +106,11 @@ export const exportBillsCSV = (bills, filenamePrefix = 'KRLConsolidates_SalesLog
   });
 
   const timestamp = toSaleDate(new Date());
-  exportToCSV(`${filenamePrefix}_${timestamp}.csv`, [headers, ...dataRows]);
+  exportToCSV(`${prefix}_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
-export const exportItemSalesCSV = (analyzedItems, dateRangeLabel = 'All_Dates') => {
+export const exportItemSalesCSV = (analyzedItems, dateRangeLabel = 'All_Dates', stallInfo = {}) => {
+  const slug = sanitizeFileSlug(stallInfo?.stallName);
   const headers = [
     'Sr No',
     'Product Name',
@@ -151,11 +161,13 @@ export const exportItemSalesCSV = (analyzedItems, dateRangeLabel = 'All_Dates') 
   });
 
   const timestamp = toSaleDate(new Date());
-  exportToCSV(`KRLConsolidates_ItemSales_${dateRangeLabel}_${timestamp}.csv`, [headers, ...dataRows]);
+  exportToCSV(`${slug}_ItemSales_${dateRangeLabel}_${timestamp}.csv`, [headers, ...dataRows]);
 };
 
 export const downloadJSONFile = (filename, data) => {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: 'application/json;charset=utf-8;'
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.setAttribute('href', url);

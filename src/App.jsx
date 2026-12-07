@@ -13,7 +13,9 @@ import {
   CloudOff,
   RefreshCw,
   Share2,
-  Check
+  Check,
+  Store,
+  Edit3
 } from 'lucide-react';
 import {
   db,
@@ -27,7 +29,8 @@ import {
   getAllBillsWithItems,
   createBillAtomic,
   voidBillAtomic,
-  updateBillAtomic
+  updateBillAtomic,
+  updateBillsStallMetadata
 } from './db/billsRepo';
 import { addProduct, deleteProductsByIds } from './db/productsRepo';
 import { isCloudConfigured } from './db/supabaseClient';
@@ -44,6 +47,7 @@ import DashboardScreen from './components/DashboardScreen';
 import ItemSalesScreen from './components/ItemSalesScreen';
 import BillHistoryScreen from './components/BillHistoryScreen';
 import AdminScreen from './components/AdminScreen';
+import StallSwitcherModal from './components/StallSwitcherModal';
 
 export default function App() {
   const [dbReady, setDbReady] = useState(false);
@@ -52,6 +56,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(() => new Date());
   const [counterPrefix, setCounterPrefixState] = useState(() => getCounterPrefix());
   const [copiedLink, setCopiedLink] = useState(false);
+  const [showStallModal, setShowStallModal] = useState(false);
 
   const [syncStatus, setSyncStatus] = useState(() =>
     isCloudConfigured
@@ -191,9 +196,18 @@ export default function App() {
   const currentBillNo = `${counterPrefix}-${billCounter}`;
   const adminPinHash = settingsMap.adminPinHash || null;
   const stallInfo = settingsMap.stallInfo || DEFAULT_STALL_INFO;
+  const savedStalls = Array.isArray(settingsMap.savedStalls) && settingsMap.savedStalls.length > 0
+    ? settingsMap.savedStalls
+    : [stallInfo];
   const lastBackupAt = settingsMap.lastBackupAt || null;
   const billsAtLastBackup = settingsMap.billsAtLastBackup ?? 0;
   const lastCloudSyncAt = settingsMap.lastCloudSyncAt || null;
+
+  useEffect(() => {
+    const titleBase = stallInfo.stallName || 'KRL Consolidates';
+    const titleEvent = stallInfo.eventTitle ? ` • ${stallInfo.eventTitle}` : '';
+    document.title = `${titleBase}${titleEvent} POS`;
+  }, [stallInfo.stallName, stallInfo.eventTitle]);
 
   const handleChangeCounterPrefix = (nextPrefix) => {
     const clean = persistCounterPrefix(nextPrefix);
@@ -278,13 +292,62 @@ export default function App() {
     runOutboxFlush();
   };
 
-  const handleUpdateStallInfo = async (newInfo) => {
+  const handleUpdateStallInfo = async (newInfo, billUpdateScope = 'none') => {
     const updatedAt = new Date().toISOString();
+    const prevName = stallInfo?.stallName || '';
+
+    const normalizedNext = {
+      ...DEFAULT_STALL_INFO,
+      ...newInfo,
+      stallName: newInfo.stallName?.trim() || 'KRL Consolidates'
+    };
+
+    const nextSaved = [
+      normalizedNext,
+      ...savedStalls.filter(
+        (s) =>
+          (s.stallName || '').trim().toLowerCase() !==
+          normalizedNext.stallName.trim().toLowerCase()
+      )
+    ];
+
     await db.transaction('rw', [db.settings, db.sync_outbox], async () => {
-      await db.settings.put({ key: 'stallInfo', value: newInfo, updatedAt });
+      await db.settings.put({ key: 'stallInfo', value: normalizedNext, updatedAt });
+      await db.settings.put({ key: 'savedStalls', value: nextSaved, updatedAt });
       await enqueueSyncOutbox(db, 'upsert_setting', {
         key: 'stallInfo',
-        value: newInfo,
+        value: normalizedNext,
+        updatedAt
+      });
+      await enqueueSyncOutbox(db, 'upsert_setting', {
+        key: 'savedStalls',
+        value: nextSaved,
+        updatedAt
+      });
+    });
+
+    if (billUpdateScope === 'matching' || billUpdateScope === 'all') {
+      await updateBillsStallMetadata(normalizedNext, {
+        scope: billUpdateScope,
+        previousStallName: prevName
+      });
+    }
+
+    runOutboxFlush();
+  };
+
+  const handleDeleteSavedStall = async (stallNameToDelete) => {
+    const updatedAt = new Date().toISOString();
+    const nextSaved = savedStalls.filter(
+      (s) =>
+        (s.stallName || '').trim().toLowerCase() !==
+        String(stallNameToDelete || '').trim().toLowerCase()
+    );
+    await db.transaction('rw', [db.settings, db.sync_outbox], async () => {
+      await db.settings.put({ key: 'savedStalls', value: nextSaved, updatedAt });
+      await enqueueSyncOutbox(db, 'upsert_setting', {
+        key: 'savedStalls',
+        value: nextSaved,
         updatedAt
       });
     });
@@ -338,13 +401,24 @@ export default function App() {
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h1 className="text-base sm:text-lg font-extrabold text-white tracking-tight font-heading flex items-center gap-1.5">
-                  <span>{stallInfo.stallName || 'KRL Consolidates'}</span>
-                  <span className="text-teal-400">•</span>
-                  <span className="text-slate-300 font-medium text-xs sm:text-sm">
-                    Counter {counterPrefix}
+                <button
+                  type="button"
+                  onClick={() => setShowStallModal(true)}
+                  className="text-left group flex items-center gap-1.5 hover:text-teal-300 transition"
+                  title="Click to switch or rename stall"
+                >
+                  <h1 className="text-base sm:text-lg font-extrabold text-white group-hover:text-teal-200 tracking-tight font-heading flex items-center gap-1.5">
+                    <span>{stallInfo.stallName || 'KRL Consolidates'}</span>
+                    <span className="text-teal-400">•</span>
+                    <span className="text-slate-300 font-medium text-xs sm:text-sm">
+                      Counter {counterPrefix}
+                    </span>
+                  </h1>
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-800/90 group-hover:bg-teal-900/70 border border-slate-700 group-hover:border-teal-500/50 text-[10px] font-bold text-teal-300 flex items-center gap-1 transition">
+                    <Edit3 className="w-3 h-3" />
+                    <span className="hidden sm:inline">Change Stall</span>
                   </span>
-                </h1>
+                </button>
                 {stallInfo.eventTitle && (
                   <span className="bg-gradient-to-r from-emerald-950/80 to-teal-950/80 text-emerald-300 border border-emerald-500/40 text-[10px] sm:text-[11px] font-semibold px-2.5 py-0.5 rounded-full shadow-sm flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -353,11 +427,11 @@ export default function App() {
                 )}
               </div>
               <p className="text-[11px] text-slate-400 font-medium hidden sm:flex items-center gap-1.5 mt-0.5">
-                <span>{stallInfo.location || 'Vyapari Bhavan, Muvarasanpet'}</span>
-                <span className="text-slate-600">•</span>
-                <span className="text-teal-400/90 font-semibold">
-                  {stallInfo.headerNote || 'Fast Billing & Live Stock System'}
-                </span>
+                {stallInfo.location && <span>{stallInfo.location}</span>}
+                {stallInfo.location && stallInfo.headerNote && <span className="text-slate-600">•</span>}
+                {stallInfo.headerNote && (
+                  <span className="text-teal-400/90 font-semibold">{stallInfo.headerNote}</span>
+                )}
               </p>
             </div>
           </div>
@@ -574,14 +648,18 @@ export default function App() {
       <footer className="border-t border-white/5 bg-slate-950/80 backdrop-blur-md py-3.5 text-center text-slate-400 text-xs">
         <div className="max-w-7xl mx-auto px-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
+            <Store className="w-3.5 h-3.5 text-teal-400" />
             <span className="font-semibold text-slate-300">
               {stallInfo.stallName || 'KRL Consolidates'}
             </span>
-            <span className="text-slate-600">•</span>
-            <span className="text-slate-400">
-              {stallInfo.eventTitle || 'Nanma Onanilavu - 2026'} (
-              {stallInfo.location || 'Vyapari Bhavan, Muvarasanpet'})
-            </span>
+            {(stallInfo.eventTitle || stallInfo.location) && (
+              <>
+                <span className="text-slate-600">•</span>
+                <span className="text-slate-400">
+                  {[stallInfo.eventTitle, stallInfo.location].filter(Boolean).join(' · ')}
+                </span>
+              </>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <span className="text-slate-500 hidden md:inline">
@@ -596,6 +674,17 @@ export default function App() {
           </div>
         </div>
       </footer>
+
+      {showStallModal && (
+        <StallSwitcherModal
+          stallInfo={stallInfo}
+          savedStalls={savedStalls}
+          billsCount={bills.length}
+          onSaveStall={handleUpdateStallInfo}
+          onDeleteSavedStall={handleDeleteSavedStall}
+          onClose={() => setShowStallModal(false)}
+        />
+      )}
     </div>
   );
 }

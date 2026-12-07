@@ -139,6 +139,8 @@ export const migrateFromLocalStorage = async (
       createdAt,
       saleDate,
       weekday,
+      stallName: b.stallName || b.stallInfo?.stallName || stallInfo.stallName,
+      stallInfo: b.stallInfo || stallInfo,
       customerName: b.customerName || undefined,
       customerPhone: b.customerPhone || undefined,
       paymentMode: b.paymentMode || 'Cash',
@@ -225,8 +227,9 @@ export const migrateFromLocalStorage = async (
 
       await database.settings.put({ key: 'billCounter', value: billCounter, updatedAt: now });
       await database.settings.put({ key: 'stallInfo', value: stallInfo, updatedAt: now });
+      await database.settings.put({ key: 'savedStalls', value: [stallInfo], updatedAt: now });
       await database.settings.put({ key: 'adminPinHash', value: pinHash, updatedAt: now });
-      await database.settings.put({ key: 'schemaVersion', value: 1, updatedAt: now });
+      await database.settings.put({ key: 'schemaVersion', value: 3, updatedAt: now });
       await database.settings.put({
         key: 'migrationDone',
         value: true,
