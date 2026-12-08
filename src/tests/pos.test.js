@@ -6,7 +6,7 @@ import { toSaleDate, getWeekday, formatSaleDate } from '../utils/dateUtils';
 import { apportionDiscountToItems, findMatchingProduct } from '../utils/stockMath';
 import { verifyPin, hashPin } from '../utils/pinCrypto';
 import { analyzeItemSales } from '../utils/itemSalesAnalyzer';
-import { buildDayWiseLedger } from '../db/reportsRepo';
+import { buildDayWiseLedger, getAvailableStallNames, filterBillsByStall } from '../db/reportsRepo';
 import { createBillAtomic, voidBillAtomic, updateBillAtomic, getAllBillsWithItems, getBillEvents, updateBillsStallMetadata } from '../db/billsRepo';
 import { buildFullBackupPayload, restoreFullBackup, resetDatabaseToDefaults } from '../db/backupRepo';
 import { migrateFromLocalStorage } from '../db/migrateFromLocal';
@@ -671,5 +671,47 @@ describe('CSV Import into Database (Products & Bills)', () => {
     expect(prodRows[3][1]).toBe('TOTAL (ALL LISTED PRODUCTS)');
     expect(prodRows[3][5]).toBe(6);
     expect(prodRows[3][7]).toBe(490);
+  });
+
+  it('filters sales, day-wise ledger, and item sales analytics accurately by stall', () => {
+    const products = [
+      { id: 'PROD-01', srNo: 1, name: 'PUTTUPODI', brand: 'Ponkathir', weight: '500GM', mrp: 70, openingQty: 30, alreadySoldYesterday: 5, currentStock: 22 }
+    ];
+    const bills = [
+      {
+        billNo: 'A-1001',
+        stallName: 'Stall Alpha',
+        saleDate: '2026-12-07',
+        weekday: 'Monday',
+        createdAt: '2026-12-07T10:00:00+05:30',
+        grandTotal: 140,
+        status: 'active',
+        items: [{ productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 2, rate: 70, amount: 140, netAmount: 140 }]
+      },
+      {
+        billNo: 'B-1001',
+        stallName: 'Malabar Snacks',
+        saleDate: '2026-12-07',
+        weekday: 'Monday',
+        createdAt: '2026-12-07T12:00:00+05:30',
+        grandTotal: 210,
+        status: 'active',
+        items: [{ productId: 'PROD-01', name: 'PUTTUPODI', weight: '500GM', qty: 3, rate: 70, amount: 210, netAmount: 210 }]
+      }
+    ];
+
+    const stalls = getAvailableStallNames(bills, { stallName: 'Stall Alpha' }, [{ stallName: 'Kochi Pop-Up' }]);
+    expect(stalls).toEqual(['Stall Alpha', 'Kochi Pop-Up', 'Malabar Snacks']);
+
+    const malabarBills = filterBillsByStall(bills, 'Malabar Snacks');
+    expect(malabarBills.map((b) => b.billNo)).toEqual(['B-1001']);
+    expect(buildDayWiseLedger(malabarBills)[0].netRevenue).toBe(210);
+
+    const { items: malabarItems, totalBillsAnalyzed } = analyzeItemSales(bills, products, {
+      stallFilter: 'Malabar Snacks'
+    });
+    expect(totalBillsAnalyzed).toBe(1);
+    expect(malabarItems[0].totalSoldQty).toBe(3);
+    expect(malabarItems[0].totalRevenue).toBe(210);
   });
 });

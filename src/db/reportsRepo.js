@@ -1,6 +1,48 @@
 import { toSaleDate, getWeekday, formatDateOnly } from '../utils/dateUtils';
 
 /**
+ * Resolve the canonical stall name stored on a bill, falling back cleanly for legacy bills.
+ */
+export const resolveBillStallName = (bill, fallbackStallName = 'KRL Consolidates') =>
+  String(bill?.stallName || bill?.stallInfo?.stallName || fallbackStallName || '').trim();
+
+/**
+ * Collect distinct stall names across active stall, saved stalls list, and existing bills.
+ */
+export const getAvailableStallNames = (bills = [], activeStallInfo = {}, savedStalls = []) => {
+  const seen = new Map();
+  const addName = (name) => {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) seen.set(key, clean);
+  };
+
+  addName(activeStallInfo?.stallName);
+  if (Array.isArray(savedStalls)) {
+    for (const s of savedStalls) addName(s?.stallName);
+  }
+  for (const b of bills) {
+    addName(b?.stallName || b?.stallInfo?.stallName);
+  }
+  return Array.from(seen.values());
+};
+
+/**
+ * Filter a bills array by stall name ('all' returns all bills unchanged).
+ */
+export const filterBillsByStall = (
+  bills = [],
+  stallFilter = 'all',
+  fallbackStallName = 'KRL Consolidates'
+) => {
+  if (!Array.isArray(bills)) return [];
+  if (!stallFilter || stallFilter === 'all') return bills;
+  const target = String(stallFilter).trim().toLowerCase();
+  return bills.filter((b) => resolveBillStallName(b, fallbackStallName).toLowerCase() === target);
+};
+
+/**
  * Build a complete day-wise ledger across all recorded bills (active + voided counts).
  */
 export const buildDayWiseLedger = (bills = []) => {

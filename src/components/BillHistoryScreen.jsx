@@ -22,7 +22,8 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  FileText
+  FileText,
+  Store
 } from 'lucide-react';
 import {
   generateBillPDF,
@@ -32,7 +33,12 @@ import {
 import { sendWhatsAppBill } from '../utils/whatsapp';
 import { exportBillsCSV, exportDailySummaryCSV, downloadJSONFile } from '../utils/exportUtils';
 import { getBillEvents } from '../db/billsRepo';
-import { buildDayWiseLedger, computeCumulativeBillStats } from '../db/reportsRepo';
+import {
+  buildDayWiseLedger,
+  computeCumulativeBillStats,
+  getAvailableStallNames,
+  filterBillsByStall
+} from '../db/reportsRepo';
 import {
   toSaleDate,
   getWeekday,
@@ -76,6 +82,7 @@ export default function BillHistoryScreen({
   onVoidBill,
   onUpdateBill,
   stallInfo,
+  savedStalls = [],
   initialSearchQuery = '',
   initialItemFilter = '',
   initialDateFilter = '',
@@ -159,16 +166,11 @@ export default function BillHistoryScreen({
     return Array.from(map.values()).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   }, [products, bills]);
 
-  // Distinct stall names across bills + active stall
-  const availableStalls = useMemo(() => {
-    const set = new Set();
-    if (stallInfo?.stallName) set.add(stallInfo.stallName);
-    for (const b of bills) {
-      const name = b.stallName || b.stallInfo?.stallName;
-      if (name) set.add(name);
-    }
-    return Array.from(set);
-  }, [bills, stallInfo]);
+  // Distinct stall names across bills, active stall, and saved stalls
+  const availableStalls = useMemo(
+    () => getAvailableStallNames(bills, stallInfo, savedStalls),
+    [bills, stallInfo, savedStalls]
+  );
 
   const getMatchingItemsInBill = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -181,16 +183,17 @@ export default function BillHistoryScreen({
 
   // Filter bills list across all dimensions
   const filteredBills = useMemo(() => {
-    return bills.filter((b) => {
+    const stallScoped = filterBillsByStall(
+      bills,
+      stallFilter,
+      stallInfo?.stallName || 'KRL Consolidates'
+    );
+    return stallScoped.filter((b) => {
       if (statusFilter === 'active' && b.status === 'void') return false;
       if (statusFilter === 'void' && b.status !== 'void') return false;
       if (statusFilter === 'edited' && !b.isEdited) return false;
 
       if (paymentFilter !== 'all' && (b.paymentMode || 'Cash') !== paymentFilter) return false;
-      if (stallFilter !== 'all') {
-        const bStall = b.stallName || b.stallInfo?.stallName || stallInfo?.stallName || '';
-        if (bStall !== stallFilter) return false;
-      }
 
       const createdAt = b.createdAt || b.dateTime;
       const saleDate = b.saleDate || toSaleDate(createdAt);
@@ -477,7 +480,13 @@ export default function BillHistoryScreen({
 
           {/* Range Exports: Bills CSV, Daily Summary CSV, JSON, PDF */}
           <button
-            onClick={() => exportBillsCSV(sortedBills, null, stallInfo)}
+            onClick={() =>
+              exportBillsCSV(
+                sortedBills,
+                null,
+                stallFilter !== 'all' ? { ...stallInfo, stallName: stallFilter } : stallInfo
+              )
+            }
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition"
             title="Export filtered bills one row per bill (.CSV)"
           >
@@ -485,7 +494,12 @@ export default function BillHistoryScreen({
             <span>Bills CSV</span>
           </button>
           <button
-            onClick={() => exportDailySummaryCSV(sortedBills, stallInfo)}
+            onClick={() =>
+              exportDailySummaryCSV(
+                sortedBills,
+                stallFilter !== 'all' ? { ...stallInfo, stallName: stallFilter } : stallInfo
+              )
+            }
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-teal-300 rounded-xl text-xs font-bold border border-teal-500/40 flex items-center gap-1.5 transition"
             title="Export daily summary: Total Bills, Total Items & Total Revenue per day (.CSV)"
           >
@@ -496,7 +510,7 @@ export default function BillHistoryScreen({
             onClick={() =>
               downloadJSONFile(
                 `KRLConsolidates_FilteredBills_${toSaleDate(new Date())}.json`,
-                { range: rangeDescription, count: sortedBills.length, bills: sortedBills }
+                { range: rangeDescription, stall: stallFilter, count: sortedBills.length, bills: sortedBills }
               )
             }
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition"
@@ -506,7 +520,13 @@ export default function BillHistoryScreen({
             <span>JSON</span>
           </button>
           <button
-            onClick={() => exportSalesHistoryPDF(sortedBills, stallInfo, rangeDescription)}
+            onClick={() =>
+              exportSalesHistoryPDF(
+                sortedBills,
+                stallFilter !== 'all' ? { ...stallInfo, stallName: stallFilter } : stallInfo,
+                rangeDescription
+              )
+            }
             className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold border border-slate-700 flex items-center gap-1.5 transition"
             title="Export filtered sales to PDF"
           >
@@ -668,23 +688,27 @@ export default function BillHistoryScreen({
               <option value="Card">Card</option>
             </select>
 
-            {availableStalls.length > 1 && (
+            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5">
+              <Store className="w-3.5 h-3.5 text-teal-400 shrink-0" />
               <select
+                aria-label="Filter bills by stall"
                 value={stallFilter}
                 onChange={(e) => {
                   setStallFilter(e.target.value);
                   setPage(1);
                 }}
-                className="bg-slate-900 border border-slate-700 text-teal-300 rounded-xl px-2.5 py-1.5 font-semibold focus:outline-none focus:border-teal-500 max-w-[180px]"
+                className="bg-transparent text-teal-300 font-semibold focus:outline-none cursor-pointer max-w-[180px]"
               >
-                <option value="all">All Stalls ({availableStalls.length})</option>
+                <option value="all" className="bg-slate-900 text-white">
+                  All Stalls ({availableStalls.length})
+                </option>
                 {availableStalls.map((s) => (
-                  <option key={s} value={s}>
+                  <option key={s} value={s} className="bg-slate-900 text-white">
                     {s}
                   </option>
                 ))}
               </select>
-            )}
+            </div>
 
             <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800">
               {[

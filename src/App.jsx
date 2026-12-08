@@ -626,6 +626,7 @@ export default function App() {
             products={products}
             bills={bills}
             stallInfo={stallInfo}
+            savedStalls={savedStalls}
             onNavigateToItemSales={() => setActiveView('item-sales')}
             onNavigateToHistoryWithDate={handleNavigateToHistoryWithDate}
           />
@@ -636,6 +637,7 @@ export default function App() {
             products={products}
             bills={bills}
             stallInfo={stallInfo}
+            savedStalls={savedStalls}
             onNavigateToHistoryWithItem={handleNavigateToHistoryWithItem}
           />
         )}
@@ -648,6 +650,7 @@ export default function App() {
             onVoidBill={handleVoidBill}
             onUpdateBill={handleUpdateBill}
             stallInfo={stallInfo}
+            savedStalls={savedStalls}
             initialSearchQuery={historySearchQuery}
             initialItemFilter={historyItemFilter}
             initialDateFilter={historyDateFilter}

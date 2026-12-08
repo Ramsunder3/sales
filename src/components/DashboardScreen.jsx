@@ -19,9 +19,14 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  Download
+  Download,
+  Store
 } from 'lucide-react';
-import { buildDayWiseLedger } from '../db/reportsRepo';
+import {
+  buildDayWiseLedger,
+  getAvailableStallNames,
+  filterBillsByStall
+} from '../db/reportsRepo';
 import { findMatchingProduct } from '../utils/stockMath';
 import { exportDailySummaryCSV } from '../utils/exportUtils';
 import {
@@ -36,12 +41,14 @@ export default function DashboardScreen({
   products = [],
   bills = [],
   stallInfo = {},
+  savedStalls = [],
   onNavigateToItemSales,
   onNavigateToHistoryWithDate
 }) {
   const [stockFilter, setStockFilter] = useState('all'); // 'all', 'low', 'out'
   const [searchQuery, setSearchQuery] = useState('');
   const [dateRangeFilter, setDateRangeFilter] = useState('all'); // 'all' or YYYY-MM-DD
+  const [stallFilter, setStallFilter] = useState('all');
 
   // Daily Sales Table & View Controls
   const [dailyViewMode, setDailyViewMode] = useState('cards'); // 'cards' | 'table'
@@ -50,9 +57,19 @@ export default function DashboardScreen({
 
   const currentIstDate = useMemo(() => toSaleDate(new Date()), []);
 
-  // Day-by-day summary across all recorded bills
+  const availableStalls = useMemo(
+    () => getAvailableStallNames(bills, stallInfo, savedStalls),
+    [bills, stallInfo, savedStalls]
+  );
+
+  const stallBills = useMemo(
+    () => filterBillsByStall(bills, stallFilter, stallInfo?.stallName || 'KRL Consolidates'),
+    [bills, stallFilter, stallInfo]
+  );
+
+  // Day-by-day summary across stall-filtered bills
   const dailySalesSummary = useMemo(() => {
-    const daysList = buildDayWiseLedger(bills).filter((d) => d.activeBillsCount > 0);
+    const daysList = buildDayWiseLedger(stallBills).filter((d) => d.activeBillsCount > 0);
     const allTimeTotalRevenue = daysList.reduce((s, d) => s + d.netRevenue, 0);
     const allTimeTotalBills = daysList.reduce((s, d) => s + d.activeBillsCount, 0);
     const allTimeUnitsSold = daysList.reduce((s, d) => s + d.unitsSold, 0);
@@ -74,7 +91,7 @@ export default function DashboardScreen({
       avgDailyRevenue,
       bestDay
     };
-  }, [bills]);
+  }, [stallBills]);
 
   // Filtered & Sorted daily sales list
   const filteredDailySales = useMemo(() => {
@@ -101,15 +118,15 @@ export default function DashboardScreen({
     return list;
   }, [dailySalesSummary.daysList, dailySearch, dailySortBy]);
 
-  // Active (non-void) bills filtered by the selected saleDate
+  // Active (non-void) bills filtered by the selected stall & saleDate
   const activeBills = useMemo(() => {
-    return bills.filter((b) => {
+    return stallBills.filter((b) => {
       if (b.status === 'void') return false;
       if (dateRangeFilter === 'all') return true;
       const billSaleDate = b.saleDate || toSaleDate(b.createdAt || b.dateTime);
       return billSaleDate === dateRangeFilter;
     });
-  }, [bills, dateRangeFilter]);
+  }, [stallBills, dateRangeFilter]);
 
   // Overall KPI statistics for selected date filter
   const kpis = useMemo(() => {
@@ -224,8 +241,27 @@ export default function DashboardScreen({
             </p>
           </div>
 
-          {/* Date Picker + Prev/Next + Jump to Latest */}
+          {/* Stall Filter + Date Picker + Prev/Next */}
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs">
+              <Store className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <select
+                aria-label="Filter dashboard sales by stall"
+                value={stallFilter}
+                onChange={(e) => setStallFilter(e.target.value)}
+                className="bg-transparent text-teal-300 font-semibold focus:outline-none cursor-pointer max-w-[170px]"
+              >
+                <option value="all" className="bg-slate-900 text-white">
+                  All Stalls ({availableStalls.length})
+                </option>
+                {availableStalls.map((s) => (
+                  <option key={s} value={s} className="bg-slate-900 text-white">
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               onClick={() => setDateRangeFilter('all')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
@@ -436,10 +472,15 @@ export default function DashboardScreen({
               </div>
             )}
 
-            {bills.length > 0 && (
+            {stallBills.length > 0 && (
               <button
                 type="button"
-                onClick={() => exportDailySummaryCSV(bills, stallInfo)}
+                onClick={() =>
+                  exportDailySummaryCSV(
+                    stallBills,
+                    stallFilter !== 'all' ? { ...stallInfo, stallName: stallFilter } : stallInfo
+                  )
+                }
                 className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-teal-300 border border-teal-500/40 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow"
                 title="Export daily total bills, total items sold & total revenue (.CSV)"
               >

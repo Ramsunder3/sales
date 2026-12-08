@@ -6,6 +6,7 @@
 
 import { toSaleDate, getWeekday, formatBillTimestamp } from './dateUtils';
 import { findMatchingProduct, normalizeStr } from './stockMath';
+import { filterBillsByStall } from '../db/reportsRepo';
 
 export { normalizeStr, findMatchingProduct };
 
@@ -60,6 +61,8 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
     dateRange = 'all',
     customDate = null,
     weekdayFilter = 'all',
+    stallFilter = 'all',
+    fallbackStallName = '',
     includeVoid = false,
     searchQuery = '',
     selectedCategory = 'All',
@@ -67,7 +70,9 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
     sortBy = 'qty_desc'
   } = options;
 
-  const candidateBills = bills.filter((b) => (includeVoid ? true : b.status !== 'void'));
+  const isAllStalls = !stallFilter || stallFilter === 'all';
+  const stallBills = filterBillsByStall(bills, stallFilter, fallbackStallName);
+  const candidateBills = stallBills.filter((b) => (includeVoid ? true : b.status !== 'void'));
   const activeBills = filterBillsByDate(candidateBills, dateRange, customDate, weekdayFilter);
 
   const isSpecificDate = /^\d{4}-\d{2}-\d{2}$/.test(dateRange);
@@ -76,7 +81,8 @@ export const analyzeItemSales = (bills = [], products = [], options = {}) => {
   // 1. Initialize map with existing catalog products
   products.forEach((p) => {
     const key = p.id || `PROD-${p.srNo}`;
-    const legacyPrior = dateRange === 'all' ? parseInt(p.alreadySoldYesterday, 10) || 0 : 0;
+    const legacyPrior =
+      dateRange === 'all' && isAllStalls ? parseInt(p.alreadySoldYesterday, 10) || 0 : 0;
 
     itemMap.set(key, {
       id: p.id || key,

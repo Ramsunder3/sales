@@ -12,7 +12,8 @@ import {
   BarChart3,
   Radio,
   Flame,
-  PackageCheck
+  PackageCheck,
+  Store
 } from 'lucide-react';
 import {
   analyzeItemSales,
@@ -23,6 +24,7 @@ import {
 import { CATEGORIES } from '../data/seedData';
 import { exportItemSalesCSV } from '../utils/exportUtils';
 import { getDynamicCategories } from '../utils/stockMath';
+import { getAvailableStallNames, filterBillsByStall } from '../db/reportsRepo';
 import { toSaleDate, formatChipDate, WEEKDAYS } from '../utils/dateUtils';
 import ItemSalesDetailModal from './ItemSalesDetailModal';
 
@@ -30,10 +32,12 @@ export default function ItemSalesScreen({
   products = [],
   bills = [],
   stallInfo,
+  savedStalls = [],
   onNavigateToHistoryWithItem
 }) {
   const [dateRange, setDateRange] = useState('all'); // 'all' or YYYY-MM-DD
   const [weekdayFilter, setWeekdayFilter] = useState('all');
+  const [stallFilter, setStallFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [salesStatusFilter, setSalesStatusFilter] = useState('all');
@@ -46,37 +50,65 @@ export default function ItemSalesScreen({
     [products]
   );
 
-  // Distinct saleDates present in bills for quick chip selection
+  const availableStalls = useMemo(
+    () => getAvailableStallNames(bills, stallInfo, savedStalls),
+    [bills, stallInfo, savedStalls]
+  );
+
+  const stallFilteredBills = useMemo(
+    () => filterBillsByStall(bills, stallFilter, stallInfo?.stallName || 'KRL Consolidates'),
+    [bills, stallFilter, stallInfo]
+  );
+
+  // Distinct saleDates present in stall-filtered bills for quick chip selection
   const availableSaleDates = useMemo(() => {
     const set = new Set();
-    for (const b of bills) {
+    for (const b of stallFilteredBills) {
       if (b.status === 'void') continue;
       set.add(b.saleDate || toSaleDate(b.createdAt || b.dateTime));
     }
     return Array.from(set).sort((a, b) => b.localeCompare(a));
-  }, [bills]);
+  }, [stallFilteredBills]);
 
   const { items: analyzedItems, totalBillsAnalyzed } = useMemo(() => {
     return analyzeItemSales(bills, products, {
       dateRange,
       weekdayFilter,
+      stallFilter,
+      fallbackStallName: stallInfo?.stallName || 'KRL Consolidates',
       searchQuery,
       selectedCategory,
       salesStatusFilter,
       sortBy
     });
-  }, [bills, products, dateRange, weekdayFilter, searchQuery, selectedCategory, salesStatusFilter, sortBy]);
+  }, [
+    bills,
+    products,
+    dateRange,
+    weekdayFilter,
+    stallFilter,
+    stallInfo,
+    searchQuery,
+    selectedCategory,
+    salesStatusFilter,
+    sortBy
+  ]);
 
   const summaryStats = useMemo(
     () => getItemSalesSummaryStats(analyzedItems, totalBillsAnalyzed),
     [analyzedItems, totalBillsAnalyzed]
   );
 
-  const liveSalesFeed = useMemo(() => getLiveItemSalesFeed(bills, 50), [bills]);
+  const liveSalesFeed = useMemo(
+    () => getLiveItemSalesFeed(stallFilteredBills, 50),
+    [stallFilteredBills]
+  );
 
   const handleExportCSV = () => {
     const rangeLabel = dateRange === 'all' ? 'All_Dates' : dateRange;
-    exportItemSalesCSV(analyzedItems, rangeLabel, stallInfo);
+    const exportStallInfo =
+      stallFilter !== 'all' ? { ...stallInfo, stallName: stallFilter } : stallInfo;
+    exportItemSalesCSV(analyzedItems, rangeLabel, exportStallInfo);
   };
 
   return (
@@ -105,6 +137,25 @@ export default function ItemSalesScreen({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs">
+              <Store className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <select
+                aria-label="Filter item sales by stall"
+                value={stallFilter}
+                onChange={(e) => setStallFilter(e.target.value)}
+                className="bg-transparent text-teal-300 font-semibold focus:outline-none cursor-pointer max-w-[170px]"
+              >
+                <option value="all" className="bg-slate-900 text-white">
+                  All Stalls ({availableStalls.length})
+                </option>
+                {availableStalls.map((s) => (
+                  <option key={s} value={s} className="bg-slate-900 text-white">
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               onClick={() => setDateRange('all')}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
